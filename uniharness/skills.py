@@ -27,6 +27,7 @@ class Skill:
     body: str
     source: str  # "builtin" or "user"
     path: Path
+    probe: bool = False  # start by measuring what the learner knows
 
 
 def parse_skill(path: Path, source: str) -> Skill | None:
@@ -54,6 +55,7 @@ def parse_skill(path: Path, source: str) -> Skill | None:
         body=body.strip(),
         source=source,
         path=path,
+        probe=str(meta.get("probe", "")).lower() in ("true", "yes", "1"),
     )
 
 

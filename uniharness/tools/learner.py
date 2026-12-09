@@ -9,8 +9,10 @@ Stored in data/learner.json. Per course, per concept:
 
 from __future__ import annotations
 
+import threading
 import time
 from datetime import datetime
+from pathlib import Path
 
 from ..store import read_json, slugify, write_json
 from . import Tool, ToolContext, ToolResult, obj
@@ -25,13 +27,37 @@ def status_of(m: float) -> str:
 
 
 class LearnerModel:
+    _instances: dict = {}
+    _cls_lock = threading.Lock()
+
+    @classmethod
+    def shared(cls, path) -> "LearnerModel":
+        """One in-memory model per file, so two open sessions can't overwrite each other's progress."""
+        key = Path(path).resolve()
+        with cls._cls_lock:
+            if key not in cls._instances:
+                cls._instances[key] = cls(path)
+            return cls._instances[key]
+
     def __init__(self, path):
         self.path = path
+        self.lock = threading.RLock()
         self.data = read_json(path, {"courses": {}})
         self.data.setdefault("courses", {})
 
     def save(self) -> None:
-        write_json(self.path, self.data)
+        with self.lock:
+            write_json(self.path, self.data)
+
+    def mastery_map(self, slug: str | None = None) -> dict[str, str]:
+        """concept-slug -> status, across courses (or one course)."""
+        out = {}
+        for s, c in self.data["courses"].items():
+            if slug and s != slug:
+                continue
+            for k, v in c.get("concepts", {}).items():
+                out[k] = v.get("status", "shaky")
+        return out
 
     def course(self, slug: str) -> dict:
         c = self.data["courses"].setdefault(slug, {})
@@ -52,6 +78,10 @@ class LearnerModel:
     ) -> dict:
         if outcome not in OUTCOMES:
             raise ValueError(f"outcome must be one of {OUTCOMES}")
+        with self.lock:
+            return self._record(slug, concept, outcome, evidence, confidence, misconception, now)
+
+    def _record(self, slug, concept, outcome, evidence, confidence, misconception, now):
         now = now or time.time()
         key = slugify(concept)
         c = self.course(slug)["concepts"].setdefault(

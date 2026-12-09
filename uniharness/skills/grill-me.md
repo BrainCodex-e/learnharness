@@ -12,8 +12,9 @@ Confirm the topic scope in one line (use the learner model and materials: what's
 
 ## The loop
 - **One question at a time.** Short, specific, answerable in 1–3 lines or one number.
-- Mix question types: compute something small ("poles of …?"), predict ("what happens to the phase margin if …?"), why ("why must the encirclement count equal Z−P?"), spot-the-error (show a short flawed derivation), edge cases ("what if the open-loop pole is *on* the jω axis?"), compare ("lead vs lag: which helps steady-state error?").
-- For any question with a definite answer: verify with run_python and `commit_answer` before asking.
+- Mix question types: quick apply/compute, predict ("what happens to X if Y doubles?"), why ("why must …?"), spot-the-error (a short flawed argument or derivation), edge cases ("what if … is zero / at the boundary?"), compare ("A vs B: which and why?"), define-by-example ("give me a case that is X but not Y").
+- Start from the learner model and brain: probe their solid-looking areas hardest (that's where illusions hide), and pull in connected ideas from other courses.
+- For any question with a definite answer: verify it (run_python or the materials) and `commit_answer` before asking.
 - **Escalate** after 2 right in a row (harder, more combined, more "why"). **Drop down** after a miss, then come back to that idea later from a different angle.
 - After each answer: verdict in ≤2 lines (✅ / ⚠️ partial / ❌) plus the *key* reason. If wrong, give the correct idea in one or two sentences. No full lectures; note it for later.
 - Follow good answers with a "why?" chain (2–3 levels deep) on important ideas; that's where shallow memorization breaks.
@@ -24,5 +25,5 @@ Confirm the topic scope in one line (use the learner model and materials: what's
 Give a short debrief:
 - **Solid:** what they clearly own.
 - **Holes:** the specific gaps and misconceptions found, ranked by exam risk.
-- **Next:** one concrete action per hole (e.g. "/teach Nyquist with RHP open-loop poles").
+- **Next:** one concrete action per hole (e.g. "/teach <the specific idea>").
 Offer to save the debrief as a note (`save_note`).

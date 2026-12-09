@@ -99,6 +99,8 @@ def t_load_skill(args, ctx: ToolContext) -> ToolResult:
     if not s:
         return ToolResult(f"No skill '{args['name']}'. Available: {', '.join(ctx.skills)}", is_error=True)
     ctx.session.skill = s.name
+    if s.probe:
+        ctx.session.phase = "probe"
     return ToolResult(
         f"Switched to {s.name}. Its instructions are now in your system prompt; follow them from your next message.\n\n{s.body}",
         summary=s.name,
@@ -108,6 +110,16 @@ def t_load_skill(args, ctx: ToolContext) -> ToolResult:
 
 def t_end(args, ctx: ToolContext) -> ToolResult:
     ctx.session.ended = True
+    learned = ""
+    if ctx.llm is not None and ctx.brain is not None:
+        from ..brain import extract_session
+
+        try:
+            r = extract_session(ctx.llm, ctx.brain, ctx.session, min_chars=300)
+            if r:
+                learned = f" Brain: +{len(r['created'])} propositions, {len(r['chains'])} chains from this session."
+        except Exception as e:  # extraction is a bonus; never block the wrap-up
+            learned = f" (Brain extraction failed: {e})"
     if ctx.session.course:
         c = ctx.learner.course(ctx.session.course)
         c["sessions"] = (
@@ -124,7 +136,7 @@ def t_end(args, ctx: ToolContext) -> ToolResult:
         ctx.learner.save()
     if args.get("title"):
         ctx.session.title = args["title"]
-    return ToolResult("Session wrapped up and saved. Next session will pick up from here.", summary="saved", state_changed=True)
+    return ToolResult("Session wrapped up and saved. Next session will pick up from here." + learned, summary="saved", state_changed=True)
 
 
 def t_reset_focus(args, ctx: ToolContext) -> ToolResult:

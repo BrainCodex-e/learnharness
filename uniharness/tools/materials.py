@@ -75,9 +75,12 @@ class Materials:
                 conventions
                 or (
                     f"# {name}: lecturer's conventions\n\n"
-                    "Write down notation and sign conventions here as you notice them, e.g.\n"
+                    "Write down how THIS course does things, as you notice them. The tutor always follows this file.\n"
+                    "Examples:\n"
                     "- Nyquist D-contour is traversed counterclockwise\n"
-                    "- DFT uses W_N = e^{-j2π/N}\n"
+                    "- Vectors are bold lowercase; matrices bold uppercase\n"
+                    "- Answers must cite the relevant statute section\n"
+                    "- Use IUPAC names, not common names\n"
                 ),
                 encoding="utf-8",
             )

@@ -60,14 +60,18 @@ class LLM(Protocol):
 
     def complete(self, prompt: str, max_tokens: int = 400) -> str: ...
 
+    def structured(self, system: str, prompt: str, schema: dict) -> dict: ...
+
 
 class AnthropicLLM:
-    def __init__(self, model: str, small_model: str | None = None, api_key: str | None = None):
+    def __init__(self, model: str, small_model: str | None = None, brain_model: str | None = None, api_key: str | None = None):
         import anthropic  # imported lazily so tests run without credentials
 
         self.client = anthropic.Anthropic(api_key=api_key) if api_key else anthropic.Anthropic()
         self.model = model
         self.small_model = small_model or model
+        self.brain_model = brain_model or model
+        self.side_usage = Usage()  # background work (knowledge extraction)
 
     def stream(self, system, messages, tools, max_tokens):
         # Cache the stable prefix (tools + first system block) so long sessions stay cheap.
@@ -111,6 +115,23 @@ class AnthropicLLM:
         )
         return "".join(b.text for b in msg.content if b.type == "text").strip()
 
+    def structured(self, system: str, prompt: str, schema: dict) -> dict:
+        """Force a JSON object matching `schema` by making the model call a single tool."""
+        msg = self.client.messages.create(
+            model=self.brain_model,
+            max_tokens=8000,
+            system=system,
+            messages=[{"role": "user", "content": prompt}],
+            tools=[{"name": "submit", "description": "Submit the result.", "input_schema": schema}],
+            tool_choice={"type": "tool", "name": "submit"},
+        )
+        u = msg.usage
+        self.side_usage.add(Usage(u.input_tokens or 0, u.output_tokens or 0))
+        for b in msg.content:
+            if b.type == "tool_use":
+                return dict(b.input)
+        return {}
+
 
 class FakeLLM:
     """Scripted model for tests and offline demos.
@@ -119,8 +140,11 @@ class FakeLLM:
     {"type": "text", "text": "hi"} or {"type": "tool_use", "name": "run_python", "input": {...}}.
     """
 
-    def __init__(self, script: list[list[dict]], model: str = "fake-sonnet"):
+    def __init__(self, script: list[list[dict]], model: str = "fake-sonnet", structured_script: list[dict] | None = None):
         self.script = list(script)
+        self.structured_script = list(structured_script or [])
+        self.structured_calls: list[str] = []
+        self.side_usage = Usage()
         self.model = model
         self.calls: list[dict] = []
         self._n = 0
@@ -144,3 +168,7 @@ class FakeLLM:
 
     def complete(self, prompt: str, max_tokens: int = 400) -> str:
         return "Fake summary"
+
+    def structured(self, system: str, prompt: str, schema: dict) -> dict:
+        self.structured_calls.append(prompt)
+        return self.structured_script.pop(0) if self.structured_script else {"propositions": [], "chains": []}

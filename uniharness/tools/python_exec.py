@@ -112,10 +112,10 @@ TOOLS = [
             "Run a Python script to compute, verify or plot. Fresh process each call (no state kept), "
             "timeout ~60s. Pre-imported: numpy as np, scipy (signal, integrate, linalg, optimize), sympy as sp, "
             "control as ct (python-control), matplotlib.pyplot as plt, math, cmath. print() results you need. "
-            "Any matplotlib figure is saved and shown to both you and the learner — plot whenever a picture helps "
-            "(Bode, Nyquist, root locus, pole-zero, frequency responses, time signals). "
-            "Use this to verify every numerical answer, derivation step that can be checked symbolically, "
-            "and every practice-problem solution before you present it."
+            "Any matplotlib figure is saved and shown to both you and the learner; plot whenever a picture helps "
+            "(functions, distributions, data, simulations, frequency responses, reaction curves, economic models…). "
+            "Use it in any subject where something is computable: verify numerical answers, symbolic steps, statistics, "
+            "code behaviour, and every practice-problem solution before you present it."
         ),
         schema=obj({"code": {"type": "string", "description": "Complete Python script."}}, ["code"]),
         fn=run_python,

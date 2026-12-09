@@ -19,6 +19,7 @@ class ToolResult:
     is_error: bool = False
     summary: str = ""  # one line for the UI chip
     images: list[str] = field(default_factory=list)  # URLs the UI can show
+    card: str = ""  # optional markdown card shown prominently in the chat (e.g. probe assessment)
     state_changed: bool = False  # plan/course/parking lot changed -> UI refresh
 
 
@@ -29,6 +30,9 @@ class ToolContext:
     learner: "LearnerModel"
     materials: "Materials"
     skills: dict[str, "Skill"]
+    llm: Any = None
+    brain: Any = None
+    card: list = field(default_factory=list)  # markdown cards a tool wants shown in the chat
 
 
 @dataclass
@@ -49,9 +53,10 @@ def obj(properties: dict, required: list[str] | None = None) -> dict:
 
 
 def all_tools() -> list[Tool]:
-    from . import learner, materials, python_exec, session_tools
+    from . import brain_tools, learner, materials, python_exec, session_tools
 
     return [
+        *brain_tools.TOOLS,
         *python_exec.TOOLS,
         *materials.TOOLS,
         *learner.TOOLS,

@@ -146,6 +146,61 @@ def create_app(cfg: Config, make_llm) -> FastAPI:
             saved.append(p.name)
         return {"saved": saved}
 
+    # ------------------------------------------------------------------ brain
+    from .brain import Brain, Jobs, import_files, unimported_files
+    from .tools.learner import LearnerModel
+    from .tools.materials import Materials
+
+    jobs = Jobs()
+
+    def brain() -> Brain:
+        return Brain.shared(cfg.brain_path)
+
+    @app.get("/api/brain")
+    def brain_graph(course: str | None = None, session: str | None = None, q: str | None = None):
+        b = brain()
+        g = b.export(course or None, session or None, q or None)
+        lm = LearnerModel.shared(cfg.learner_path)
+        mastery = lm.mastery_map()
+        for n in g["nodes"]:
+            ms = [mastery.get(slugify(c)) for c in n["concepts"]]
+            ms = [m for m in ms if m]
+            # A node is as solid as the best-held concept it belongs to (it may be tagged from several courses).
+            n["mastery"] = max(ms, key=["shaky", "learning", "solid"].index) if ms else None
+        return {**g, "stats": b.stats(), "courses": Materials(cfg.courses_dir).courses()}
+
+    @app.get("/api/brain/node/{nid}")
+    def brain_node(nid: str):
+        d = brain().node_detail(nid)
+        if not d:
+            raise HTTPException(404)
+        return d
+
+    @app.delete("/api/brain/node/{nid}")
+    def brain_delete(nid: str):
+        return {"ok": brain().delete_node(nid)}
+
+    @app.get("/api/brain/pending")
+    def brain_pending(course: str):
+        return {"files": unimported_files(brain(), Materials(cfg.courses_dir), course)}
+
+    @app.post("/api/brain/import")
+    def brain_import(course: str = Form(...)):
+        mats = Materials(cfg.courses_dir)
+        if not mats.exists(course):
+            raise HTTPException(404, "no such course")
+        files = unimported_files(brain(), mats, course)
+        if not files:
+            return {"job": None, "files": []}
+        jid = jobs.start(f"Import {course}", len(files))
+        model = llm()
+        threading.Thread(target=import_files, args=(model, brain(), mats, course, files, jobs, jid), daemon=True).start()
+        return {"job": jid, "files": files}
+
+    @app.get("/api/brain/jobs")
+    def brain_jobs():
+        return jobs.list()
+
     @app.get("/api/skills")
     def skills():
         from .skills import load_skills

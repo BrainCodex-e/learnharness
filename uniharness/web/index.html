@@ -8,6 +8,7 @@
 <script src="/vendor/katex.min.js"></script>
 <script src="/vendor/marked.min.js"></script>
 <script src="/vendor/purify.min.js"></script>
+<script src="/vendor/d3.min.js"></script>
 <style>
 :root{
   --bg:#f7f6f3; --panel:#ffffff; --ink:#1f2328; --muted:#6b7280; --faint:#9ca3af; --line:#e7e5e0;
@@ -143,6 +144,31 @@ textarea{width:100%;border:none;outline:none;resize:none;background:transparent;
 .starters button{border:1px solid var(--line);background:var(--panel);border-radius:99px;padding:7px 14px;font-size:14px}
 .starters button:hover{border-color:var(--accent);color:var(--accent)}
 
+/* ---------- brain ---------- */
+#brainView{flex:1;display:none;min-height:0}
+body.brain #brainView{display:grid;grid-template-columns:1fr 360px}
+body.brain #scroll, body.brain .composer{display:none}
+.bwrap{position:relative;min-width:0;display:flex;flex-direction:column}
+.bbar{display:flex;gap:8px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.bbar select,.bbar input{width:auto;font:inherit;font-size:14px;padding:5px 9px;border-radius:9px;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
+.bbar input{flex:1;min-width:140px}
+#bsvg{flex:1;width:100%;min-height:0;cursor:grab;background:radial-gradient(circle at 1px 1px, var(--line) 1px, transparent 0) 0 0/22px 22px}
+#bsvg text{font-size:11px;fill:var(--ink);pointer-events:none;paint-order:stroke;stroke:var(--bg);stroke-width:3px}
+.blegend{position:absolute;left:14px;bottom:12px;font-size:12px;color:var(--muted);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px 10px;display:flex;gap:12px}
+.bempty{position:absolute;inset:60px 20px auto;text-align:center;color:var(--muted)}
+.bdetail{border-left:1px solid var(--line);background:var(--panel);overflow-y:auto;padding:16px}
+.bdetail .stmt{font-size:16.5px;line-height:1.55;margin:6px 0 12px}
+.bdetail h5{margin:14px 0 6px;font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.bdetail .lnk{display:block;padding:6px 8px;border-radius:8px;background:var(--bg);margin-bottom:5px;font-size:14px;cursor:pointer}
+.bdetail .lnk:hover{outline:1px solid var(--accent)}
+.bdetail .why{font-size:12.5px;color:var(--muted);margin:-2px 0 6px 8px}
+.tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:99px;background:var(--bg);border:1px solid var(--line);margin:0 4px 4px 0}
+.learned{list-style:none;margin:0;padding:0;font-size:13.5px}
+.learned li{padding:6px 8px;border-left:3px solid var(--accent);background:var(--bg);border-radius:0 8px 8px 0;margin-bottom:5px;cursor:pointer;line-height:1.4}
+.learned li:hover{background:var(--accent-soft)}
+.card{border:1px solid var(--accent);background:var(--accent-soft);border-radius:12px;padding:12px 14px;margin:10px 0}
+.card ul{margin:.3em 0;padding-left:1.1em}
+.badge.probe{background:var(--warn-soft);color:var(--warn)}
 dialog{border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink);width:min(720px,92vw);padding:18px}
 dialog::backdrop{background:rgba(0,0,0,.35)}
 dialog textarea{border:1px solid var(--line);border-radius:10px;font-family:var(--mono);font-size:13px;height:60vh;padding:10px}
@@ -178,6 +204,11 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-
       <ul class="park" id="parkList"></ul>
     </div>
 
+    <div class="sec" id="learnedSec" hidden>
+      <h4>Learned this session <a id="learnedAll">see in brain</a></h4>
+      <ul class="learned" id="learnedList"></ul>
+    </div>
+
     <div class="sec" id="progSec" hidden>
       <h4>Progress</h4>
       <div id="prog"></div>
@@ -198,11 +229,28 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-
       <button class="iconbtn" id="focusBtn" title="Focus mode: hide sidebar (Ctrl+.)">☰</button>
       <div class="title" id="title">UniHarness</div>
       <span class="badge course" id="courseBadge" hidden></span>
+      <span class="badge probe" id="probeBadge" hidden>🔍 measuring what you know</span>
       <button class="badge" id="modeBadge" hidden title="Click to leave this mode"></button>
+      <button class="btn" id="brainBtn" title="Your knowledge brain (Ctrl+B)">🧠 <span id="brainCount">0</span></button>
       <button class="timer" id="timer" title="Focus time. Click when you take a break">⏱ 0 min</button>
       <span class="cost" id="cost"></span>
     </div>
     <div id="scroll"><div class="thread" id="thread"></div></div>
+    <div id="brainView">
+      <div class="bwrap">
+        <div class="bbar">
+          <select id="bScope"></select>
+          <input id="bQuery" placeholder="Search your brain… (e.g. stability, enzyme, contract)">
+          <button class="btn" id="bImport" title="Read this course's files into the brain">⤓ Import course files</button>
+          <span class="muted" id="bJob"></span>
+          <button class="btn" id="bClose">← Back to chat</button>
+        </div>
+        <svg id="bsvg"></svg>
+        <div class="bempty" id="bEmpty" hidden></div>
+        <div class="blegend"><span><b style="color:var(--good)">●</b> solid</span><span><b style="color:var(--accent)">●</b> learning</span><span><b style="color:var(--warn)">●</b> shaky</span><span><b style="color:var(--faint)">●</b> not yet tested</span><span>◎ shared across courses</span><span>→ leads to</span></div>
+      </div>
+      <div class="bdetail" id="bDetail"><div class="muted">Click a node to see why it holds, what it leads to, and where you learned it.<br><br><span id="bStats"></span></div></div>
+    </div>
     <div class="composer">
       <div class="cbox">
         <div class="menu" id="menu"></div>
@@ -281,7 +329,8 @@ function aiBubble(){
   const d = document.createElement("div"); d.className = "msg ai";
   $("#thread").appendChild(d); return d;
 }
-const QUIET = new Set(["record_learning","update_plan","set_plan","park_tangent","unpark","set_course","clear_misconception","reset_focus_timer","add_convention","set_exam"]);
+const QUIET = new Set(["record_learning","update_plan","set_plan","park_tangent","unpark","set_course","clear_misconception","reset_focus_timer","add_convention","set_exam","brain_add","begin_probe","brain_search","brain_node"]);
+function cardEl(md){ const c = document.createElement("div"); c.className = "card md"; c.innerHTML = renderMd(md); return c; }
 function quietTag(p){
   const t = document.createElement("span");
   const icon = p.pending ? '<span class="spin"></span>' : (p.ok ? '<span class="ok">✓</span>' : '<span class="err">✗</span>');
@@ -289,6 +338,7 @@ function quietTag(p){
   return t;
 }
 function placeTool(bubble, before, p){ // quiet tools collect into one muted row
+  if (p.card){ const c = cardEl(p.card); before ? bubble.insertBefore(c, before) : bubble.appendChild(c); return c; }
   if (QUIET.has(p.name)){
     let row = before ? before.previousElementSibling : bubble.lastElementChild;
     if (!row || !row.classList.contains("quietrow")){ row = document.createElement("div"); row.className = "quietrow"; before ? bubble.insertBefore(row, before) : bubble.appendChild(row); }
@@ -348,6 +398,12 @@ function applyState(st){
   const course = (st.courses || []).find(c => c.slug === st.course);
   $("#courseBadge").hidden = !course; if (course) $("#courseBadge").textContent = course.name;
   $("#modeBadge").hidden = !st.skill; if (st.skill) $("#modeBadge").textContent = st.skill + " ✕";
+  $("#probeBadge").hidden = st.phase !== "probe";
+  $("#brainCount").textContent = (st.brain && st.brain.nodes) || 0;
+  const lk = st.session_knowledge || [];
+  $("#learnedSec").hidden = !lk.length;
+  $("#learnedList").innerHTML = lk.slice().reverse().map(n => `<li data-id="${n.id}">${renderMd(n.statement).replace(/^<p>|<\/p>\s*$/g, "")}</li>`).join("");
+  document.querySelectorAll("#learnedList li").forEach(li => li.onclick = () => openBrain({ session:true, focus:li.dataset.id }));
   $("#cost").textContent = st.cost_usd ? `$${st.cost_usd.toFixed(2)}` : "";
   // course select
   const sel = $("#courseSel"); sel.innerHTML = "";
@@ -422,6 +478,7 @@ async function loadSkills(){
 
 /* ---------------- sessions ---------------- */
 async function openSession(id){
+  closeBrain();
   const r = await fetch(`/api/sessions/${id}`); if (!r.ok) return newSession();
   const d = await r.json(); state.sid = id; localStorage.setItem("uh_sid", id);
   applyState(d.state); renderTranscript(d.transcript);
@@ -470,7 +527,7 @@ async function send(textOverride){
           const c = placeTool(bubble, typing, { ...ev, pending:true }); chips[ev.id] = { el:c, ev }; scrollDown();
         } else if (ev.type === "tool_end"){
           const c = chips[ev.id];
-          if (c){ const p = { ...c.ev, ...ev, pending:false }; const n = QUIET.has(p.name) ? quietTag(p) : toolChip(p); c.el.replaceWith(n); c.el = n; }
+          if (c){ const p = { ...c.ev, ...ev, pending:false }; const n = p.card ? cardEl(p.card) : QUIET.has(p.name) ? quietTag(p) : toolChip(p); c.el.replaceWith(n); c.el = n; }
           scrollDown();
         } else if (ev.type === "state") applyState(ev.state);
         else if (ev.type === "error"){ const e = document.createElement("div"); e.className = "errbox"; e.textContent = ev.message; bubble.insertBefore(e, typing); }
@@ -559,6 +616,8 @@ $("#focusBtn").onclick = () => { if (innerWidth <= 820) document.body.classList.
 document.addEventListener("keydown", e => {
   if ((e.ctrlKey || e.metaKey) && e.key === "."){ e.preventDefault(); document.body.classList.toggle("focus"); }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k"){ e.preventDefault(); newSession(); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b"){ e.preventDefault(); document.body.classList.contains("brain") ? closeBrain() : openBrain(); }
+  if (e.key === "Escape" && document.body.classList.contains("brain")) closeBrain();
 });
 $("#profileBtn").onclick = async () => {
   $("#profileText").value = await (await fetch("/api/profile")).text(); $("#profileMsg").textContent = "";
@@ -570,6 +629,139 @@ $("#profileSave").onclick = async () => {
   const r = await fetch("/api/profile", { method:"PUT", body:fd });
   if (r.ok) $("#profileDlg").close(); else $("#profileMsg").textContent = "YAML error: " + ((await r.json()).error || "").split("\n")[0];
 };
+
+/* ---------------- brain view ---------------- */
+const B = { sim:null, data:null, focus:null };
+const MCOL = { solid:"var(--good)", learning:"var(--accent)", shaky:"var(--warn)" };
+function openBrain(opts = {}){
+  document.body.classList.add("brain");
+  const sel = $("#bScope"); const st = state.st || {};
+  sel.innerHTML = "";
+  sel.add(new Option("All courses (whole brain)", "all"));
+  for (const c of st.courses || []) sel.add(new Option("Course: " + c.name, "c:" + c.slug));
+  sel.add(new Option("This session", "session"));
+  sel.value = opts.session ? "session" : (st.course ? "c:" + st.course : "all");
+  B.focus = opts.focus || null;
+  loadBrain();
+}
+function closeBrain(){ document.body.classList.remove("brain"); if (B.sim) B.sim.stop(); }
+async function loadBrain(){
+  const v = $("#bScope").value, q = $("#bQuery").value.trim();
+  const params = new URLSearchParams();
+  if (v.startsWith("c:")) params.set("course", v.slice(2));
+  if (v === "session") params.set("session", state.sid);
+  if (q) params.set("q", q);
+  const d = await (await fetch("/api/brain?" + params)).json();
+  B.data = d;
+  const s = d.stats;
+  $("#bStats").innerHTML = `🧠 ${s.nodes} propositions · ${s.chains} reasoning chains · ${s.cross_course} shared across courses`;
+  $("#bImport").hidden = !v.startsWith("c:");
+  drawBrain(d);
+  if (B.focus) showNode(B.focus);
+}
+function drawBrain(d){
+  const svg = d3.select("#bsvg"); svg.selectAll("*").remove();
+  const empty = $("#bEmpty");
+  if (!d.nodes.length){
+    empty.hidden = false;
+    empty.innerHTML = $("#bQuery").value ? "Nothing matches that search." :
+      "Nothing here yet.<br><br>The brain fills up as you learn: every idea that lands in a lesson is stored here, linked to what it follows from.<br>You can also <b>import course files</b> to seed it.";
+    return;
+  }
+  empty.hidden = true;
+  const el = $("#bsvg"), W = el.clientWidth, H = el.clientHeight;
+  const nodes = d.nodes.map(n => ({ ...n }));
+  const byId = new Map(nodes.map(n => [n.id, n]));
+  const links = [];
+  for (const c of d.chains) for (const p of c.premises) if (byId.has(p) && byId.has(c.conclusion)) links.push({ source:p, target:c.conclusion, why:c.why });
+  const deg = new Map(); links.forEach(l => { deg.set(l.source, (deg.get(l.source)||0)+1); deg.set(l.target, (deg.get(l.target)||0)+1); });
+  nodes.forEach(n => n.r = 6 + Math.min(10, 2.2 * Math.sqrt(deg.get(n.id) || 0)));
+  const g = svg.append("g");
+  svg.append("defs").append("marker").attr("id","arr").attr("viewBox","0 -4 8 8").attr("refX",8).attr("refY",0)
+     .attr("markerWidth",7).attr("markerHeight",7).attr("orient","auto").append("path").attr("d","M0,-4L8,0L0,4").attr("fill","var(--faint)");
+  svg.call(d3.zoom().scaleExtent([0.2, 4]).on("zoom", e => g.attr("transform", e.transform)));
+  const link = g.append("g").selectAll("line").data(links).join("line").attr("stroke","var(--faint)").attr("stroke-opacity",.55).attr("stroke-width",1.2).attr("marker-end","url(#arr)");
+  const node = g.append("g").selectAll("g").data(nodes).join("g").style("cursor","pointer")
+    .call(d3.drag().on("start",(e,n)=>{ if(!e.active) B.sim.alphaTarget(.3).restart(); n.fx=n.x; n.fy=n.y; })
+                   .on("drag",(e,n)=>{ n.fx=e.x; n.fy=e.y; })
+                   .on("end",(e,n)=>{ if(!e.active) B.sim.alphaTarget(0); n.fx=null; n.fy=null; }))
+    .on("click", (e, n) => showNode(n.id));
+  node.filter(n => n.courses.length > 1).append("circle").attr("r", n => n.r + 4).attr("fill","none").attr("stroke","var(--ink)").attr("stroke-opacity",.35).attr("stroke-width",1.2);
+  node.append("circle").attr("r", n => n.r).attr("fill", n => MCOL[n.mastery] || "var(--faint)").attr("fill-opacity", n => n.mastery ? .9 : .45)
+      .attr("stroke","var(--panel)").attr("stroke-width",1.5);
+  const short = t => t.length > 46 ? t.slice(0, 44) + "…" : t;
+  const label = node.append("text").attr("x", n => n.r + 5).attr("y", 4).text(n => short(n.statement.replace(/\$/g, "")))
+      .style("display", n => (nodes.length < 40 || (deg.get(n.id)||0) >= 3) ? null : "none");
+  node.append("title").text(n => n.statement);
+  node.on("mouseenter", function(){ d3.select(this).select("text").style("display", null); })
+      .on("mouseleave", function(e, n){ if (!(nodes.length < 40 || (deg.get(n.id)||0) >= 3) && n.id !== B.focus) d3.select(this).select("text").style("display","none"); });
+  B.nodeSel = node;
+  if (B.sim) B.sim.stop();
+  B.sim = d3.forceSimulation(nodes)
+    .force("link", d3.forceLink(links).id(n => n.id).distance(95).strength(.5))
+    .force("charge", d3.forceManyBody().strength(-320))
+    .force("center", d3.forceCenter(W/2, H/2))
+    .force("collide", d3.forceCollide(n => n.r + 14))
+    .force("x", d3.forceX(W/2).strength(.04)).force("y", d3.forceY(H/2).strength(.04))
+    .on("tick", () => {
+      link.attr("x1", l => l.source.x).attr("y1", l => l.source.y)
+          .attr("x2", l => { const dx=l.target.x-l.source.x, dy=l.target.y-l.source.y, L=Math.hypot(dx,dy)||1; return l.target.x - dx/L*(l.target.r+3); })
+          .attr("y2", l => { const dx=l.target.x-l.source.x, dy=l.target.y-l.source.y, L=Math.hypot(dx,dy)||1; return l.target.y - dy/L*(l.target.r+3); });
+      node.attr("transform", n => `translate(${n.x},${n.y})`);
+    });
+}
+async function showNode(id){
+  B.focus = id;
+  if (B.nodeSel) B.nodeSel.select("circle:last-of-type").attr("stroke", n => n.id === id ? "var(--ink)" : "var(--panel)").attr("stroke-width", n => n.id === id ? 3 : 1.5);
+  const r = await fetch(`/api/brain/node/${id}`); if (!r.ok) return;
+  const n = await r.json(); const md = t => renderMd(t);
+  const courseName = slug => (((state.st||{}).courses||[]).find(c => c.slug === slug) || {name:slug}).name;
+  const srcs = n.sources.map(s => s.type === "session" ? `<a class="tag" data-sess="${s.ref}" style="cursor:pointer">lesson · ${esc(s.t||"")}</a>`
+                                  : s.type === "file" ? `<span class="tag">📄 ${esc(s.ref)}</span>` : `<span class="tag">${esc(s.type)}</span>`).join("");
+  $("#bDetail").innerHTML = `
+    <span class="tag">${esc(n.kind)}</span>${n.courses.map(c => `<span class="tag">📚 ${esc(courseName(c))}</span>`).join("")}
+    <div class="stmt md">${md(n.statement)}</div>
+    ${n.concepts.length ? `<div>${n.concepts.map(c => `<span class="tag">#${esc(c)}</span>`).join("")}</div>` : ""}
+    ${n.because.length ? `<h5>Why it holds</h5>` + n.because.map(b => b.premises.map(p => `<span class="lnk md" data-id="${p.id}">${md(p.statement)}</span>`).join("") + (b.why ? `<div class="why">⇒ ${esc(b.why)}</div>` : "")).join("") : ""}
+    ${n.leads_to.length ? `<h5>Leads to</h5>` + n.leads_to.map(l => `<span class="lnk md" data-id="${l.id}">${md(l.statement)}</span>` + (l.why ? `<div class="why">${esc(l.why)}</div>` : "")).join("") : ""}
+    <h5>Where you met it</h5><div>${srcs}</div>
+    <h5>Do something with it</h5>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">
+      <button class="btn" data-act="teach">📖 Teach me this</button><button class="btn" data-act="grill">🔥 Grill me</button>
+      <button class="btn" data-act="why">❓ Why is this true?</button><button class="btn" data-act="del" title="Remove from brain">🗑</button>
+    </div>`;
+  $("#bDetail").querySelectorAll(".lnk").forEach(a => a.onclick = () => showNode(a.dataset.id));
+  $("#bDetail").querySelectorAll("[data-sess]").forEach(a => a.onclick = () => { closeBrain(); openSession(a.dataset.sess); });
+  const plain = n.statement;
+  $("#bDetail").querySelectorAll("[data-act]").forEach(b => b.onclick = async () => {
+    const a = b.dataset.act;
+    if (a === "del"){ if (confirm("Remove this from your brain?")){ await fetch(`/api/brain/node/${id}`, { method:"DELETE" }); B.focus = null; loadBrain(); } return; }
+    closeBrain();
+    if (a === "teach") setInput(`/teach ${plain}`);
+    if (a === "grill") setInput(`/grill ${plain}`);
+    if (a === "why") setInput(`Why is this true? "${plain}" (brain node ${id})`);
+  });
+}
+let bqT = 0;
+$("#bQuery").addEventListener("input", () => { clearTimeout(bqT); bqT = setTimeout(loadBrain, 300); });
+$("#bScope").onchange = () => { B.focus = null; loadBrain(); };
+$("#bClose").onclick = closeBrain;
+$("#brainBtn").onclick = () => document.body.classList.contains("brain") ? closeBrain() : openBrain();
+$("#learnedAll").onclick = () => openBrain({ session:true });
+$("#bImport").onclick = async () => {
+  const course = $("#bScope").value.slice(2);
+  const fd = new FormData(); fd.append("course", course);
+  const r = await fetch("/api/brain/import", { method:"POST", body:fd }); const d = await r.json();
+  if (!r.ok){ $("#bJob").textContent = d.detail || "Import failed"; return; }
+  if (!d.job){ $("#bJob").textContent = "All files already imported ✓"; return; }
+  const poll = async () => {
+    const j = (await (await fetch("/api/brain/jobs")).json()).find(x => x.id === d.job); if (!j) return;
+    $("#bJob").textContent = j.status === "done" ? `✓ ${j.message}` : `Reading ${j.done}/${j.total}… ${j.message}`;
+    if (j.status !== "done"){ setTimeout(poll, 1500); if (j.done) loadBrain(); } else loadBrain();
+  };
+  poll();
+};
+window.addEventListener("resize", () => { if (document.body.classList.contains("brain") && B.data) drawBrain(B.data); });
 
 /* ---------------- boot ---------------- */
 (async () => {

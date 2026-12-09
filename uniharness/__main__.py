@@ -23,7 +23,7 @@ def make_llm_factory(cfg, fake: bool):
             raise RuntimeError("ANTHROPIC_API_KEY is not set. Put it in your environment (see README).")
         from .llm import AnthropicLLM
 
-        return AnthropicLLM(cfg.model, cfg.small_model)
+        return AnthropicLLM(cfg.model, cfg.small_model, cfg.brain_model)
 
     return make
 

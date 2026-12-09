@@ -13,11 +13,13 @@ from __future__ import annotations
 
 import copy
 import json
+import threading
 import time
 import traceback
 from datetime import datetime
 from typing import Any, Iterator
 
+from .brain import Brain, extract_session, uncovered_session_text
 from .config import Config
 from .llm import LLM, TurnResult
 from .profile import load_profile, render_profile
@@ -45,7 +47,8 @@ class Agent:
         cfg.ensure_dirs()
         self.llm = llm
         self.session = session or Session()
-        self.learner = LearnerModel(cfg.learner_path)
+        self.learner = LearnerModel.shared(cfg.learner_path)
+        self.brain = Brain.shared(cfg.brain_path)
         self.materials = Materials(cfg.courses_dir)
         self.tools: dict[str, Tool] = {t.name: t for t in all_tools()}
 
@@ -55,6 +58,7 @@ class Agent:
 
     def system_prompt(self) -> list[dict]:
         base = (self.cfg.prompts_dir / "base.md").read_text(encoding="utf-8")
+        base += "\n\n" + (self.cfg.prompts_dir / "probe.md").read_text(encoding="utf-8")
         profile = render_profile(load_profile(self.cfg.profile_path))
         skills = self.skills()
         s = self.session
@@ -82,6 +86,31 @@ class Agent:
             due = self.learner.due()
             if due:
                 dyn.append(f"{len(due)} concept(s) due for review across courses.")
+        # Graph-RAG: pull what the brain already holds about what's being discussed.
+        query = " ".join(filter(None, [self._last_user_text(), (s.plan or {}).get("goal", ""), (s.assessment or {}).get("goal", "")]))
+        if query.strip():
+            ctx = self.brain.context_for(query, s.course, self.learner.mastery_map())
+            if ctx:
+                dyn.append(
+                    "# Brain: relevant knowledge the learner has met before (all courses)\n"
+                    "Build on these: reuse them as anchors, link new ideas to them with brain_add chains, and point out "
+                    "cross-course connections. 'learner:' shows how well they hold it.\n" + ctx
+                )
+        st = self.brain.stats()
+        if st["nodes"]:
+            dyn.append(f"Brain size: {st['nodes']} propositions, {st['chains']} chains, {st['cross_course']} shared across courses.")
+        if s.phase == "probe":
+            dyn.append(
+                "# PHASE: PROBE\nYou are measuring, not teaching. Follow the probe doctrine. One question at a time. "
+                "Finish with probe_done when you know where to start."
+            )
+        elif s.assessment:
+            a = s.assessment
+            strands = "; ".join(f"{x.get('concept')}={x.get('level')}" for x in a.get("strands") or [])
+            dyn.append(
+                f"# Assessment from the probe\nGoal: {a.get('goal')}\nStrands: {strands}\nFloor: {a.get('floor')}\n"
+                f"Ceiling: {a.get('ceiling')}\nStart from: {a.get('start_from')}"
+            )
         if s.plan:
             steps = "\n".join(f"{i + 1}. [{st['status']}] {st['title']}" for i, st in enumerate(s.plan["steps"]))
             dyn.append(f"# Session plan (visible to learner)\nGoal: {s.plan['goal']}\n{steps}")
@@ -155,6 +184,7 @@ class Agent:
             return None, say(f"Switched to **{self.materials.meta(slug).get('name', slug)}**.")
         if cmd == "normal":
             s.skill = None
+            s.phase = None
             return None, say("Back to normal mode.")
         if cmd == "park":
             if rest:
@@ -168,6 +198,8 @@ class Agent:
         sk = find_by_command(skills, cmd)
         if sk:
             s.skill = sk.name
+            if sk.probe:
+                s.phase, s.assessment = "probe", None
             if s.title == "New session":
                 s.title = f"{sk.name.replace('-', ' ').capitalize()}" + (f": {rest[:50]}" if rest else "")
             msg = f"[Switched to {sk.name} mode]" + (f" {rest}" if rest else " Start this mode: ask me what I want if it isn't clear.")
@@ -187,8 +219,33 @@ class Agent:
             yield {"type": "error", "message": f"{type(e).__name__}: {e}"}
         finally:
             self.session.save(self.cfg.sessions_dir)
+            self._maybe_extract()
             yield self._state_event()
             yield {"type": "done"}
+
+    def _maybe_extract(self) -> None:
+        """Ongoing knowledge: once enough new teaching has piled up, extract it into the brain in the background."""
+        text, _ = uncovered_session_text(self.session)
+        if len(text) < self.cfg.brain_auto_chars or not hasattr(self.llm, "structured"):
+            return
+
+        def work():
+            try:
+                meta = self.materials.meta(self.session.course) if self.session.course else {}
+                extract_session(self.llm, self.brain, self.session, min_chars=self.cfg.brain_auto_chars, subject_hint=meta.get("name", ""))
+                self.session.save(self.cfg.sessions_dir)
+            except Exception:
+                traceback.print_exc()
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _last_user_text(self) -> str:
+        for m in reversed(self.session.messages):
+            if m["role"] == "user" and isinstance(m["content"], list):
+                t = " ".join(b.get("text", "") for b in m["content"] if b.get("type") == "text")
+                if t.strip():
+                    return t[:2000]
+        return ""
 
     def _send(self, text: str, attachments: list[dict]) -> Iterator[Event]:
         s = self.session
@@ -238,7 +295,7 @@ class Agent:
                     "input": None if (tool and tool.secret) else _preview(u["input"]),
                 }
                 r = self._run_tool(tool, u)
-                s.tool_meta[u["id"]] = {"summary": r.summary, "images": r.images}
+                s.tool_meta[u["id"]] = {"summary": r.summary, "images": r.images, "card": r.card}
                 results.append(
                     {
                         "type": "tool_result",
@@ -253,6 +310,7 @@ class Agent:
                     "ok": not r.is_error,
                     "summary": r.summary,
                     "images": r.images,
+                    "card": r.card,
                     "secret": bool(tool and tool.secret),
                 }
                 if r.state_changed:
@@ -265,7 +323,7 @@ class Agent:
     def _run_tool(self, tool: Tool | None, use: dict) -> ToolResult:
         if tool is None:
             return ToolResult(f"Unknown tool {use['name']}", is_error=True, summary="unknown tool")
-        ctx = ToolContext(self.cfg, self.session, self.learner, self.materials, self.skills())
+        ctx = ToolContext(self.cfg, self.session, self.learner, self.materials, self.skills(), llm=self.llm, brain=self.brain)
         try:
             return tool.fn(use.get("input") or {}, ctx)
         except KeyError as e:
@@ -277,6 +335,10 @@ class Agent:
     def _state_event(self) -> Event:
         st = self.session.ui_state(self.llm.model)
         st["learner"] = self.learner.overview()
+        st["session_knowledge"] = [
+            {"id": n["id"], "statement": n["statement"], "kind": n["kind"]} for n in self.brain.session_nodes(self.session.id)
+        ][-40:]
+        st["brain"] = self.brain.stats()
         st["courses"] = self.materials.courses()
         a = (load_profile(self.cfg.profile_path).get("adhd") or {})
         st["break_every"] = a.get("break_every_minutes") if a.get("enabled") else None
@@ -318,6 +380,7 @@ class Agent:
                                 "secret": bool(tool and tool.secret),
                                 "input": None if (tool and tool.secret) else _preview(b["input"]),
                                 "summary": meta.get("summary", ""),
+                                "card": meta.get("card", ""),
                                 "images": meta.get("images", []),
                             }
                         )

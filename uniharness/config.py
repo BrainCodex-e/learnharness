@@ -28,6 +28,12 @@ class Config:
     small_model: str = field(
         default_factory=lambda: os.environ.get("UNIHARNESS_SMALL_MODEL", "claude-haiku-5-5")
     )
+    # Model that extracts knowledge into the brain (runs in the background).
+    brain_model: str = field(
+        default_factory=lambda: os.environ.get("UNIHARNESS_BRAIN_MODEL", "claude-sonnet-5-5")
+    )
+    # Extract a running session into the brain once this much new tutor text has accumulated.
+    brain_auto_chars: int = field(default_factory=lambda: _env_int("UNIHARNESS_BRAIN_AUTO_CHARS", 6000))
     max_tokens: int = field(default_factory=lambda: _env_int("UNIHARNESS_MAX_TOKENS", 8000))
     # Hard cap on model calls per user message, so a confused loop can't run up a bill.
     max_steps: int = field(default_factory=lambda: _env_int("UNIHARNESS_MAX_STEPS", 24))
@@ -51,6 +57,10 @@ class Config:
     @property
     def profile_path(self) -> Path:
         return self.data_dir / "profile.yaml"
+
+    @property
+    def brain_path(self) -> Path:
+        return self.data_dir / "brain" / "graph.json"
 
     @property
     def user_skills_dir(self) -> Path:
