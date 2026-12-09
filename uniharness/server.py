@@ -1,0 +1,174 @@
+"""Local web app: FastAPI + server-sent events. Run with `uniharness` and open http://localhost:8765."""
+
+from __future__ import annotations
+
+import base64
+import json
+import mimetypes
+import threading
+from pathlib import Path
+
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+
+from .agent import Agent
+from .config import PACKAGE_DIR, Config
+from .profile import load_profile
+from .session import Session
+from .store import safe_join, slugify
+
+WEB = PACKAGE_DIR / "web"
+MAX_UPLOAD = 30 * 1024 * 1024
+IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
+
+
+def create_app(cfg: Config, make_llm) -> FastAPI:
+    cfg.ensure_dirs()
+    load_profile(cfg.profile_path)  # writes the default profile on first run
+    app = FastAPI(title="UniHarness")
+    app.mount("/vendor", StaticFiles(directory=WEB / "vendor"), name="vendor")
+    agents: dict[str, Agent] = {}
+    locks: dict[str, threading.Lock] = {}
+    llm_holder: dict = {}
+
+    def llm():
+        if "llm" not in llm_holder:
+            llm_holder["llm"] = make_llm()
+        return llm_holder["llm"]
+
+    def get_agent(sid: str) -> Agent:
+        if sid not in agents:
+            try:
+                sess = Session.load(cfg.sessions_dir, sid)
+            except FileNotFoundError:
+                raise HTTPException(404, "session not found")
+            agents[sid] = Agent(cfg, llm(), sess)
+            locks[sid] = threading.Lock()
+        return agents[sid]
+
+    def payload(a: Agent) -> dict:
+        st = a._state_event()["state"]
+        return {"state": st, "transcript": a.transcript()}
+
+    @app.get("/", response_class=HTMLResponse)
+    def index():
+        return (WEB / "index.html").read_text(encoding="utf-8")
+
+    @app.get("/api/sessions")
+    def sessions():
+        return Session.list(cfg.sessions_dir)
+
+    @app.post("/api/sessions")
+    def new_session(course: str | None = Form(None)):
+        try:
+            a = Agent(cfg, llm())
+        except Exception as e:
+            raise HTTPException(500, f"Could not start the model client: {e}")
+        if course and a.materials.exists(course):
+            a.session.course = course
+        a.session.save(cfg.sessions_dir)
+        agents[a.session.id] = a
+        locks[a.session.id] = threading.Lock()
+        return payload(a)
+
+    @app.get("/api/sessions/{sid}")
+    def get_session(sid: str):
+        return payload(get_agent(sid))
+
+    @app.post("/api/sessions/{sid}/chat")
+    async def chat(sid: str, text: str = Form(""), files: list[UploadFile] = File(default=[])):
+        a = get_agent(sid)
+        attachments, names = [], []
+        work = cfg.sessions_dir / f"{sid}_files"
+        work.mkdir(parents=True, exist_ok=True)
+        for f in files:
+            data = await f.read()
+            if len(data) > MAX_UPLOAD:
+                raise HTTPException(413, f"{f.filename} is larger than 30 MB")
+            name = Path(f.filename or "upload").name
+            (work / name).write_bytes(data)
+            names.append(name)
+            mime = f.content_type or mimetypes.guess_type(name)[0] or ""
+            b64 = base64.b64encode(data).decode()
+            if mime in IMAGE_TYPES:
+                attachments.append({"type": "image", "source": {"type": "base64", "media_type": mime, "data": b64}})
+            elif mime == "application/pdf" or name.lower().endswith(".pdf"):
+                attachments.append({"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": b64}, "title": name})
+            else:
+                try:
+                    attachments.append({"type": "text", "text": f"[Attached file {name}]\n{data.decode('utf-8')[:60000]}"})
+                except UnicodeDecodeError:
+                    raise HTTPException(415, f"Can't read {name}: send images, PDFs or text files")
+        lock = locks[sid]
+        if not lock.acquire(blocking=False):
+            raise HTTPException(409, "Still answering the previous message")
+
+        def stream():
+            try:
+                for ev in a.send(text, attachments):
+                    if ev["type"] != "noop":
+                        yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+            finally:
+                lock.release()
+
+        return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/files/{sid}/{name}")
+    def files(sid: str, name: str):
+        try:
+            p = safe_join(cfg.sessions_dir / f"{slugify(sid)}_files", name)
+        except ValueError:
+            raise HTTPException(400)
+        if not p.is_file():
+            raise HTTPException(404)
+        return FileResponse(p)
+
+    @app.post("/api/courses")
+    def create_course(name: str = Form(...), lecturer: str = Form("")):
+        from .tools.materials import Materials
+
+        slug = Materials(cfg.courses_dir).create(name, lecturer)
+        return {"slug": slug}
+
+    @app.post("/api/courses/{slug}/upload")
+    async def upload(slug: str, files: list[UploadFile] = File(...)):
+        d = cfg.courses_dir / slug
+        if not d.is_dir():
+            raise HTTPException(404, "no such course")
+        saved = []
+        for f in files:
+            data = await f.read()
+            if len(data) > MAX_UPLOAD:
+                raise HTTPException(413, f"{f.filename} is larger than 30 MB")
+            p = safe_join(d / "materials", Path(f.filename or "upload").name)
+            p.write_bytes(data)
+            saved.append(p.name)
+        return {"saved": saved}
+
+    @app.get("/api/skills")
+    def skills():
+        from .skills import load_skills
+
+        return [
+            {"name": s.name, "command": s.command, "description": s.description, "source": s.source}
+            for s in load_skills(cfg.builtin_skills_dir, cfg.user_skills_dir).values()
+        ]
+
+    @app.get("/api/profile", response_class=PlainTextResponse)
+    def get_profile():
+        load_profile(cfg.profile_path)
+        return cfg.profile_path.read_text(encoding="utf-8")
+
+    @app.put("/api/profile")
+    def put_profile(text: str = Form(...)):
+        import yaml
+
+        try:
+            yaml.safe_load(text)
+        except yaml.YAMLError as e:
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+        cfg.profile_path.write_text(text, encoding="utf-8")
+        return {"ok": True}
+
+    return app

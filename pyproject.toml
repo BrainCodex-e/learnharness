@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "uniharness"
+version = "0.1.0"
+description = "A personal teaching agent for university courses: teach, grill, practice, verify, plan exams."
+requires-python = ">=3.10"
+dependencies = [
+  "anthropic>=0.40",
+  "fastapi>=0.110",
+  "uvicorn>=0.29",
+  "python-multipart>=0.0.9",
+  "pyyaml>=6",
+  "pypdf>=4",
+  "rich>=13",
+  # used by the agent's run_python tool to check answers numerically
+  "numpy",
+  "scipy",
+  "sympy",
+  "matplotlib",
+  "control",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "httpx"]
+
+[project.scripts]
+uniharness = "uniharness.__main__:main"
+
+[tool.setuptools]
+packages = ["uniharness", "uniharness.tools"]
+
+[tool.setuptools.package-data]
+uniharness = ["skills/*.md", "prompts/*.md", "web/*.html", "web/vendor/*", "web/vendor/fonts/*"]

@@ -1,0 +1,69 @@
+"""Runtime configuration. Everything can be overridden with environment variables."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+PACKAGE_DIR = Path(__file__).resolve().parent
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name, default))
+    except ValueError:
+        return default
+
+
+@dataclass
+class Config:
+    # Where all of your stuff lives: courses, sessions, learner model, profile.
+    data_dir: Path = field(
+        default_factory=lambda: Path(os.environ.get("UNIHARNESS_DATA", "data")).resolve()
+    )
+    # The teaching model. Opus teaches best; Sonnet is cheaper and fast.
+    model: str = field(default_factory=lambda: os.environ.get("UNIHARNESS_MODEL", "claude-opus-5-5"))
+    # Cheaper model for small background jobs (session titles, summaries).
+    small_model: str = field(
+        default_factory=lambda: os.environ.get("UNIHARNESS_SMALL_MODEL", "claude-haiku-5-5")
+    )
+    max_tokens: int = field(default_factory=lambda: _env_int("UNIHARNESS_MAX_TOKENS", 8000))
+    # Hard cap on model calls per user message, so a confused loop can't run up a bill.
+    max_steps: int = field(default_factory=lambda: _env_int("UNIHARNESS_MAX_STEPS", 24))
+    python_timeout: int = field(default_factory=lambda: _env_int("UNIHARNESS_PY_TIMEOUT", 60))
+    # How many recent tool results keep their full text in context; older ones are trimmed.
+    keep_tool_results: int = field(default_factory=lambda: _env_int("UNIHARNESS_KEEP_TOOL_RESULTS", 10))
+
+    # --- derived paths -------------------------------------------------
+    @property
+    def courses_dir(self) -> Path:
+        return self.data_dir / "courses"
+
+    @property
+    def sessions_dir(self) -> Path:
+        return self.data_dir / "sessions"
+
+    @property
+    def learner_path(self) -> Path:
+        return self.data_dir / "learner.json"
+
+    @property
+    def profile_path(self) -> Path:
+        return self.data_dir / "profile.yaml"
+
+    @property
+    def user_skills_dir(self) -> Path:
+        return self.data_dir / "skills"
+
+    @property
+    def builtin_skills_dir(self) -> Path:
+        return PACKAGE_DIR / "skills"
+
+    @property
+    def prompts_dir(self) -> Path:
+        return PACKAGE_DIR / "prompts"
+
+    def ensure_dirs(self) -> None:
+        for p in (self.data_dir, self.courses_dir, self.sessions_dir, self.user_skills_dir):
+            p.mkdir(parents=True, exist_ok=True)

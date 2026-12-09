@@ -1,0 +1,336 @@
+"""The agent loop.
+
+    user message
+      -> build system prompt (doctrine + your profile + active course + learner model + active mode)
+      -> model streams a reply, possibly asking for tools
+      -> run the tools, append results, call the model again
+      -> repeat until the model answers without tools (or the step cap is hit)
+
+`Agent.send()` is a generator of UI events, so the web UI and the CLI consume the same loop.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import time
+import traceback
+from datetime import datetime
+from typing import Any, Iterator
+
+from .config import Config
+from .llm import LLM, TurnResult
+from .profile import load_profile, render_profile
+from .session import Session
+from .skills import find_by_command, load_skills, skills_index
+from .tools import Tool, ToolContext, ToolResult, all_tools
+from .tools.learner import LearnerModel
+from .tools.materials import Materials
+
+Event = dict[str, Any]
+
+HELP = """**Commands**
+- `/course <name>`: switch course (`/courses` lists them)
+- `/teach <topic>`, `/grill <topic>`, `/practice <topic>`, `/verify`, `/lecture <file>`, `/exam`, `/quick`, `/feynman <topic>`, `/stuck`, `/cheatsheet <topic>`, `/intuition <topic>`: switch mode (`/modes` lists all, including your own)
+- `/normal`: leave the current mode
+- `/park <thought>`: park a tangent for later
+- `/break`: reset the focus timer
+- `/done`: wrap up and save where you stopped
+"""
+
+
+class Agent:
+    def __init__(self, cfg: Config, llm: LLM, session: Session | None = None):
+        self.cfg = cfg
+        cfg.ensure_dirs()
+        self.llm = llm
+        self.session = session or Session()
+        self.learner = LearnerModel(cfg.learner_path)
+        self.materials = Materials(cfg.courses_dir)
+        self.tools: dict[str, Tool] = {t.name: t for t in all_tools()}
+
+    # ------------------------------------------------------------------ prompt
+    def skills(self):
+        return load_skills(self.cfg.builtin_skills_dir, self.cfg.user_skills_dir)
+
+    def system_prompt(self) -> list[dict]:
+        base = (self.cfg.prompts_dir / "base.md").read_text(encoding="utf-8")
+        profile = render_profile(load_profile(self.cfg.profile_path))
+        skills = self.skills()
+        s = self.session
+
+        # Stable part first (cached), dynamic part second.
+        stable = base + "\n\n" + profile + "\n\n# Modes (skills) you can load\n" + skills_index(skills)
+
+        dyn = [f"# Right now\nDate: {datetime.now().strftime('%A %Y-%m-%d %H:%M')}. Focus time this stretch: {s.focus_minutes()} min."]
+        courses = self.materials.courses()
+        if courses:
+            dyn.append("Courses: " + ", ".join(f"{c['name']} ({c['slug']}, {c['files']} files)" for c in courses))
+        else:
+            dyn.append("The learner has no courses set up yet. If they mention one, offer to create it.")
+        if s.course:
+            meta = self.materials.meta(s.course)
+            dyn.append(f"\n# Active course: {meta.get('name', s.course)}" + (f" — lecturer: {meta['lecturer']}" if meta.get("lecturer") else ""))
+            conv = self.materials.conventions(s.course).strip()
+            if conv:
+                dyn.append("## Lecturer's conventions (these override textbook defaults)\n" + conv)
+            files = self.materials.files(s.course)
+            if files:
+                dyn.append("## Files\n" + "\n".join(f"- {f}" for f in files[:80]))
+            dyn.append("## Learner model\n" + self.learner.snapshot(s.course))
+        else:
+            due = self.learner.due()
+            if due:
+                dyn.append(f"{len(due)} concept(s) due for review across courses.")
+        if s.plan:
+            steps = "\n".join(f"{i + 1}. [{st['status']}] {st['title']}" for i, st in enumerate(s.plan["steps"]))
+            dyn.append(f"# Session plan (visible to learner)\nGoal: {s.plan['goal']}\n{steps}")
+        if s.parked:
+            dyn.append("# Parking lot\n" + "\n".join(f"{i + 1}. {p['text']}" for i, p in enumerate(s.parked)))
+        open_p = {k: v for k, v in s.problems.items() if not v.get("revealed")}
+        if open_p:
+            dyn.append(
+                "# Open problems (committed answers — never reveal before the learner has tried)\n"
+                + "\n".join(f"- {k}: {v['summary']} → answer: {v['answer']}" for k, v in open_p.items())
+            )
+        if s.skill and s.skill in skills:
+            dyn.append(f"# ACTIVE MODE: {s.skill}\nFollow these instructions for this mode:\n\n{skills[s.skill].body}")
+
+        return [
+            {"type": "text", "text": stable, "cache_control": {"type": "ephemeral"}},
+            {"type": "text", "text": "\n\n".join(dyn)},
+        ]
+
+    # --------------------------------------------------------------- messages
+    def _trimmed_messages(self) -> list[dict]:
+        """Old tool outputs and images are the bulk of context; keep only recent ones in full."""
+        msgs = copy.deepcopy(self.session.messages)
+        tool_results = [
+            (i, j) for i, m in enumerate(msgs) if m["role"] == "user" and isinstance(m["content"], list)
+            for j, b in enumerate(m["content"]) if b.get("type") == "tool_result"
+        ]
+        for i, j in tool_results[: -self.cfg.keep_tool_results]:
+            msgs[i]["content"][j]["content"] = "[older tool output trimmed]"
+        # Drop images from user messages older than the last 4 user turns.
+        user_idx = [i for i, m in enumerate(msgs) if m["role"] == "user"]
+        for i in user_idx[:-4]:
+            if isinstance(msgs[i]["content"], list):
+                msgs[i]["content"] = [
+                    {"type": "text", "text": "[image/document shown earlier]"} if b.get("type") in ("image", "document") else b
+                    for b in msgs[i]["content"]
+                ]
+        return msgs
+
+    # ----------------------------------------------------------- slash commands
+    def _command(self, text: str) -> tuple[str | None, list[Event]]:
+        """Handle /commands. Returns (text to send to the model or None, local events)."""
+        cmd, _, rest = text[1:].partition(" ")
+        cmd, rest = cmd.lower().strip(), rest.strip()
+        s = self.session
+        skills = self.skills()
+
+        def say(msg: str) -> list[Event]:
+            return [{"type": "text", "text": msg}, self._state_event()]
+
+        if cmd in ("help", "?"):
+            return None, say(HELP)
+        if cmd == "modes":
+            return None, say("**Modes**\n" + skills_index(skills))
+        if cmd == "courses":
+            cs = self.materials.courses()
+            return None, say("\n".join(f"- **{c['name']}** (`{c['slug']}`, {c['files']} files)" for c in cs) or "No courses yet: `/course <name>` creates one.")
+        if cmd == "course":
+            if not rest:
+                return None, say(f"Active course: `{s.course or 'none'}`")
+            slug = self.materials.resolve(rest)
+            if not slug:
+                slug = self.materials.create(rest)
+                s.course = slug
+                return None, say(
+                    f"Created **{rest}** and made it active.\n\nDrop lecture PDFs, homework and photos into "
+                    f"`data/courses/{slug}/materials/` (or use the upload button), and jot your lecturer's notation in "
+                    f"`conventions.md`."
+                )
+            s.course = slug
+            return None, say(f"Switched to **{self.materials.meta(slug).get('name', slug)}**.")
+        if cmd == "normal":
+            s.skill = None
+            return None, say("Back to normal mode.")
+        if cmd == "park":
+            if rest:
+                s.parked.append({"text": rest, "t": datetime.now().strftime("%H:%M"), "done": False})
+            return None, say("Parked 🅿️" if rest else "Usage: `/park <thought>`")
+        if cmd == "break":
+            s.focus_started_at = time.time()
+            return None, say("Timer reset. Enjoy the break. Water, stretch, look at something far away. Type anything when you're back.")
+        if cmd in ("done", "end", "bye"):
+            return "I'm done for now. Please wrap up: save where we stopped (end_session) and tell me in two lines what we did and what's next.", []
+        sk = find_by_command(skills, cmd)
+        if sk:
+            s.skill = sk.name
+            if s.title == "New session":
+                s.title = f"{sk.name.replace('-', ' ').capitalize()}" + (f": {rest[:50]}" if rest else "")
+            msg = f"[Switched to {sk.name} mode]" + (f" {rest}" if rest else " Start this mode: ask me what I want if it isn't clear.")
+            return msg, [self._state_event()]
+        return None, say(f"Unknown command `/{cmd}`. Type `/help`.")
+
+    # -------------------------------------------------------------------- loop
+    def send(self, text: str, attachments: list[dict] | None = None) -> Iterator[Event]:
+        """Process one user message. Yields events:
+        text {text} · tool_start {id,name,label,secret} · tool_end {id,ok,summary,images,secret}
+        state {...} · error {message} · done {}
+        """
+        try:
+            yield from self._send(text, attachments or [])
+        except Exception as e:  # surface errors in the UI instead of hanging
+            traceback.print_exc()
+            yield {"type": "error", "message": f"{type(e).__name__}: {e}"}
+        finally:
+            self.session.save(self.cfg.sessions_dir)
+            yield self._state_event()
+            yield {"type": "done"}
+
+    def _send(self, text: str, attachments: list[dict]) -> Iterator[Event]:
+        s = self.session
+        text = text.strip()
+        if text.startswith("/"):
+            text, events = self._command(text)
+            yield from events
+            if text is None:
+                return
+        if not text and not attachments:
+            return
+
+        content: list[dict] = [*attachments]
+        if text:
+            content.append({"type": "text", "text": text})
+        s.messages.append({"role": "user", "content": content})
+        if s.title == "New session" and text:
+            s.title = text[:60] + ("…" if len(text) > 60 else "")
+
+        tool_specs = [t.spec() for t in self.tools.values()]
+        for step in range(self.cfg.max_steps):
+            result: TurnResult | None = None
+            for kind, payload in self.llm.stream(self.system_prompt(), self._trimmed_messages(), tool_specs, self.cfg.max_tokens):
+                if kind == "text":
+                    yield {"type": "text", "text": payload}
+                elif kind == "final":
+                    result = payload
+            assert result is not None
+            s.add_usage(result.usage)
+            s.messages.append({"role": "assistant", "content": result.content or [{"type": "text", "text": "…"}]})
+
+            uses = [b for b in result.content if b.get("type") == "tool_use"]
+            if result.stop_reason == "max_tokens" and not uses:
+                yield {"type": "text", "text": "\n\n*(cut off: say “continue”)*"}
+            if not uses:
+                return
+
+            results = []
+            for u in uses:
+                tool = self.tools.get(u["name"])
+                yield {
+                    "type": "tool_start",
+                    "id": u["id"],
+                    "name": u["name"],
+                    "label": tool.label if tool else u["name"],
+                    "secret": bool(tool and tool.secret),
+                    "input": None if (tool and tool.secret) else _preview(u["input"]),
+                }
+                r = self._run_tool(tool, u)
+                s.tool_meta[u["id"]] = {"summary": r.summary, "images": r.images}
+                results.append(
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": u["id"],
+                        "content": r.content,
+                        **({"is_error": True} if r.is_error else {}),
+                    }
+                )
+                yield {
+                    "type": "tool_end",
+                    "id": u["id"],
+                    "ok": not r.is_error,
+                    "summary": r.summary,
+                    "images": r.images,
+                    "secret": bool(tool and tool.secret),
+                }
+                if r.state_changed:
+                    yield self._state_event()
+            s.messages.append({"role": "user", "content": results})
+            s.save(self.cfg.sessions_dir)
+
+        yield {"type": "text", "text": "\n\n*(I hit my step limit for one message. Say “continue” to keep going.)*"}
+
+    def _run_tool(self, tool: Tool | None, use: dict) -> ToolResult:
+        if tool is None:
+            return ToolResult(f"Unknown tool {use['name']}", is_error=True, summary="unknown tool")
+        ctx = ToolContext(self.cfg, self.session, self.learner, self.materials, self.skills())
+        try:
+            return tool.fn(use.get("input") or {}, ctx)
+        except KeyError as e:
+            return ToolResult(f"Missing required argument {e}", is_error=True, summary="bad arguments")
+        except Exception as e:
+            traceback.print_exc()
+            return ToolResult(f"Tool failed: {type(e).__name__}: {e}", is_error=True, summary="failed")
+
+    def _state_event(self) -> Event:
+        st = self.session.ui_state(self.llm.model)
+        st["learner"] = self.learner.overview()
+        st["courses"] = self.materials.courses()
+        a = (load_profile(self.cfg.profile_path).get("adhd") or {})
+        st["break_every"] = a.get("break_every_minutes") if a.get("enabled") else None
+        return {"type": "state", "state": st}
+
+    # ----------------------------------------------------------------- history
+    def transcript(self) -> list[dict]:
+        """Messages reshaped for the UI (text + tool chips + images), hiding raw tool payloads."""
+        out: list[dict] = []
+        results: dict[str, dict] = {}
+        for m in self.session.messages:
+            if m["role"] == "user" and isinstance(m["content"], list):
+                for b in m["content"]:
+                    if b.get("type") == "tool_result":
+                        results[b["tool_use_id"]] = b
+        for m in self.session.messages:
+            if m["role"] == "user":
+                blocks = m["content"] if isinstance(m["content"], list) else [{"type": "text", "text": m["content"]}]
+                if all(b.get("type") == "tool_result" for b in blocks):
+                    continue
+                text = "\n".join(b["text"] for b in blocks if b.get("type") == "text")
+                n_att = sum(b.get("type") in ("image", "document") for b in blocks)
+                out.append({"role": "user", "text": text, "attachments": n_att})
+            else:
+                item = {"role": "assistant", "parts": []}
+                for b in m["content"]:
+                    if b["type"] == "text":
+                        item["parts"].append({"kind": "text", "text": b["text"]})
+                    elif b["type"] == "tool_use":
+                        tool = self.tools.get(b["name"])
+                        r = results.get(b["id"], {})
+                        meta = self.session.tool_meta.get(b["id"], {})
+                        item["parts"].append(
+                            {
+                                "kind": "tool",
+                                "label": tool.label if tool else b["name"],
+                                "name": b["name"],
+                                "ok": not r.get("is_error"),
+                                "secret": bool(tool and tool.secret),
+                                "input": None if (tool and tool.secret) else _preview(b["input"]),
+                                "summary": meta.get("summary", ""),
+                                "images": meta.get("images", []),
+                            }
+                        )
+                # merge consecutive assistant messages (tool loops) into one bubble
+                if out and out[-1]["role"] == "assistant":
+                    out[-1]["parts"] += item["parts"]
+                else:
+                    out.append(item)
+        return out
+
+
+def _preview(inp: dict) -> str:
+    if "code" in inp:
+        return inp["code"]
+    s = json.dumps(inp, ensure_ascii=False, indent=1)
+    return s if len(s) < 1500 else s[:1500] + "…"

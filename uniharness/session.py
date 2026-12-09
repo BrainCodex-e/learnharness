@@ -1,0 +1,92 @@
+"""A study session: the conversation plus the state the UI shows beside it."""
+
+from __future__ import annotations
+
+import time
+import uuid
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+from .llm import Usage
+from .store import read_json, write_json
+
+
+@dataclass
+class Session:
+    id: str = field(default_factory=lambda: datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4])
+    title: str = "New session"
+    course: str | None = None  # course slug
+    skill: str | None = None  # active skill name
+    plan: dict | None = None  # {"goal": str, "steps": [{"title": str, "status": "todo|doing|done|skipped"}]}
+    problems: dict = field(default_factory=dict)  # practice problems with committed answers
+    parked: list = field(default_factory=list)  # tangents parked for later
+    messages: list = field(default_factory=list)  # Anthropic-format messages
+    tool_meta: dict = field(default_factory=dict)  # tool_use_id -> {summary, images} for the UI
+    started_at: float = field(default_factory=time.time)
+    last_active: float = field(default_factory=time.time)
+    focus_started_at: float = field(default_factory=time.time)  # for break reminders
+    usage: dict = field(default_factory=lambda: Usage().to_dict())
+    ended: bool = False
+
+    # --- persistence -----------------------------------------------------
+    def path(self, sessions_dir: Path) -> Path:
+        return sessions_dir / f"{self.id}.json"
+
+    def save(self, sessions_dir: Path) -> None:
+        self.last_active = time.time()
+        write_json(self.path(sessions_dir), asdict(self))
+
+    @classmethod
+    def load(cls, sessions_dir: Path, session_id: str) -> "Session":
+        data = read_json(sessions_dir / f"{session_id}.json", None)
+        if data is None:
+            raise FileNotFoundError(session_id)
+        known = {f for f in cls.__dataclass_fields__}
+        return cls(**{k: v for k, v in data.items() if k in known})
+
+    @staticmethod
+    def list(sessions_dir: Path, limit: int = 30) -> list[dict]:
+        out = []
+        for p in sorted(sessions_dir.glob("*.json"), reverse=True)[:limit]:
+            d = read_json(p, None)
+            if d:
+                out.append(
+                    {
+                        "id": d["id"],
+                        "title": d.get("title", ""),
+                        "course": d.get("course"),
+                        "skill": d.get("skill"),
+                        "last_active": d.get("last_active"),
+                        "ended": d.get("ended", False),
+                    }
+                )
+        return out
+
+    # --- helpers ---------------------------------------------------------
+    def add_usage(self, u: Usage) -> None:
+        cur = Usage(**self.usage)
+        cur.add(u)
+        self.usage = cur.to_dict()
+
+    def focus_minutes(self) -> int:
+        return int((time.time() - self.focus_started_at) / 60)
+
+    def ui_state(self, model: str) -> dict:
+        u = Usage(**self.usage)
+        return {
+            "id": self.id,
+            "title": self.title,
+            "course": self.course,
+            "skill": self.skill,
+            "plan": self.plan,
+            "parked": self.parked,
+            "open_problems": [
+                {"id": k, "summary": v.get("summary", "")}
+                for k, v in self.problems.items()
+                if not v.get("revealed")
+            ],
+            "focus_minutes": self.focus_minutes(),
+            "cost_usd": round(u.cost(model), 4),
+            "tokens": u.input_tokens + u.output_tokens + u.cache_read + u.cache_write,
+        }

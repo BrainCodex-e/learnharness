@@ -1,0 +1,139 @@
+# UniHarness
+
+A personal teaching agent for your university courses. It knows your courses, your lecturers' notation, your materials and what you actually understand, and it teaches the way you asked to be taught.
+
+- **Modes (skills):** `/teach`, `/practice`, `/grill`, `/verify`, `/quick`, `/stuck`, `/lecture`, `/exam`, `/feynman`, `/intuition`, `/cheatsheet`, plus any you write yourself.
+- **Checks itself:** every number, derivation and plot goes through a real Python sandbox (numpy, scipy, sympy, python-control) before you see it.
+- **Knows you:** a learner model per course (what's solid, learning or shaky, your misconceptions, spaced-repetition reviews, exam dates).
+- **Knows the course:** searches your lecture PDFs/notes/homework, and a `conventions.md` per course keeps it in your lecturer's notation.
+- **Built for ADHD:** short chunks, one question at a time, a visible plan, a parking lot for tangents, a focus timer with break nudges, a 10-minute `/quick` mode for low-energy days, and a focus mode that hides everything else.
+
+The teaching approach is inspired by [LearnHarness](https://github.com/amosblomqvist/learnharness): find where your understanding ends, plan the shortest path to the goal, then teach one reasoning step at a time with a check after each step. The code here is a separate, much smaller Python implementation.
+
+---
+
+## Quick start
+
+```bash
+cd uniharness
+python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install -e .
+export ANTHROPIC_API_KEY=sk-ant-...                     # Windows: setx ANTHROPIC_API_KEY sk-ant-...
+uniharness                                              # opens http://localhost:8765
+```
+
+Then:
+
+1. Pick **+ New course…** in the sidebar (e.g. "Control Systems").
+2. Click **+ files** and add lecture PDFs, homework, past exams, and photos of the board.
+3. Open `data/courses/<course>/conventions.md` and write down your lecturer's quirks (contour direction, sign conventions, DFT definition…). The agent also adds to this file when you correct it.
+4. Click a mode, or just type. `/` opens the command menu.
+
+Prefer the terminal? `uniharness cli` (math shows as raw LaTeX there).
+
+## Modes
+
+| Command | What it's for |
+|---|---|
+| `/teach <topic>` | Learn something properly: probe → plan → one step + one check at a time |
+| `/practice <topic>` | Exam-style problems in your course's style; the answer is verified and locked in *before* you see the problem; hint ladder |
+| `/grill <topic>` | Rapid-fire escalating questions with a score. Finds the holes before the exam does |
+| `/verify` | Attach your homework (photo/PDF/text): it finds the **first wrong step** instead of handing you the answer |
+| `/stuck` | Socratic hints to get unstuck on a problem without it being done for you |
+| `/quick` | 10 minutes, zero decisions: due reviews + quick wins. For days when starting is the hard part |
+| `/lecture <file>` | Walk through a specific lecture in your lecturer's notation, then save a summary note |
+| `/exam` | Plan backwards from an exam date in short, realistic sessions, saved as a note |
+| `/feynman <topic>` | You explain; it plays a curious confused student and pokes holes |
+| `/intuition <topic>` | Plots and physical pictures for things you can compute but don't *feel* |
+| `/cheatsheet <topic>` | A verified formula sheet in your course's notation |
+
+Other commands: `/course <name>`, `/park <thought>`, `/break`, `/normal`, `/done` (saves a summary so next session picks up where you stopped), `/help`.
+
+You don't have to use commands; asking "quiz me on root locus" switches modes by itself.
+
+## Your own modes
+
+A mode is a Markdown file. Put it in `data/skills/` and it appears in the sidebar and the `/` menu:
+
+```markdown
+---
+name: derive-it
+command: derive
+description: Derive a formula with me doing each step.
+---
+Instructions for the agent, in plain language…
+```
+
+A file with the same `name` as a built-in mode **replaces** it, so you can make `/grill` harsher or `/teach` slower without touching code. See `examples/skills/derive-it.md`. The built-in modes in `uniharness/skills/` are good templates.
+
+## How you like to learn
+
+Click **⚙ How I like to learn** (or edit `data/profile.yaml`). Everything there goes into the agent's instructions on every message:
+
+```yaml
+language: English            # math always stays in LaTeX
+adhd:
+  enabled: true
+  chunk_words: 120           # max new material before you're asked something
+  one_question_at_a_time: true
+  break_every_minutes: 25
+  park_tangents: true
+  ...
+about_me: |
+  Free text: how you learn, what annoys you, what works.
+```
+
+## Your data
+
+Everything is plain files in `data/` that you can open, edit, back up or sync:
+
+```
+data/
+  profile.yaml                  how you like to be taught
+  learner.json                  what you know, per course (mastery, misconceptions, reviews, exams)
+  courses/<course>/
+    conventions.md              your lecturer's notation, always in context
+    materials/                  PDFs, slides, homework, photos
+    notes/                      summaries, cheat sheets, exam plans the agent saved
+  skills/                       your own modes
+  sessions/                     every conversation, plus generated plots
+```
+
+Change the location with `UNIHARNESS_DATA=/path/to/folder`. Point it at a synced folder (Drive, Dropbox) to use the same data on two computers.
+
+## How it works
+
+```
+your message
+  → system prompt = teaching doctrine + your profile + active course
+                    (conventions, file list, learner model, last session) + active mode
+  → Claude streams a reply and may call tools
+  → tools run (Python check, search materials, update learner model, plan…)
+  → results go back to Claude → repeat until it answers (max 24 steps)
+```
+
+| File | Role |
+|---|---|
+| `agent.py` | The loop, the system prompt, slash commands, context trimming |
+| `llm.py` | Anthropic streaming client with prompt caching, plus a scripted fake for tests |
+| `tools/python_exec.py` | Sandboxed-ish Python runner; plots go to both you and the model |
+| `tools/materials.py` | Courses, PDF text extraction, BM25 search (no vector DB needed) |
+| `tools/learner.py` | Learner model + spaced repetition |
+| `tools/session_tools.py` | Plan, parking lot, locked practice answers, mode switching, wrap-up |
+| `prompts/base.md` | The teaching doctrine: edit to change how it teaches everywhere |
+| `skills/*.md` | The modes |
+| `server.py`, `web/index.html` | Local web app (FastAPI + server-sent events, KaTeX math, bundled offline) |
+
+To add a tool: write a function `(args, ctx) -> ToolResult`, wrap it in a `Tool(...)` with a JSON schema, and add it to a `TOOLS` list.
+
+## Model & cost
+
+Defaults to `claude-opus-5-5` for teaching quality. For a cheaper, faster option: `export UNIHARNESS_MODEL=claude-sonnet-5-5`. The top bar shows a rough running cost per session. The prices are estimates in `llm.py`; check them against current pricing. Prompt caching keeps long sessions cheaper.
+
+Other settings (environment variables): `UNIHARNESS_MAX_STEPS`, `UNIHARNESS_PY_TIMEOUT`, `UNIHARNESS_MAX_TOKENS`, `UNIHARNESS_KEEP_TOOL_RESULTS`.
+
+## Notes
+
+- `run_python` executes model-written code **on your computer** (separate process, timeout, working folder inside `data/sessions/`). It's not a security sandbox; it's meant for math. Don't point the app at materials you don't trust.
+- The server listens on `127.0.0.1` only. Don't expose it to a network.
+- Tests: `pip install -e .[dev] && pytest`. They use a scripted fake model, so no API key is needed.
