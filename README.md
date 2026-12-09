@@ -16,13 +16,24 @@ The teaching approach is inspired by [LearnHarness](https://github.com/amosblomq
 
 ## Quick start
 
+It runs on your **Claude subscription** through Claude Code. **No API key needed.**
+
 ```bash
 cd uniharness
 python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
-pip install -e .
-export ANTHROPIC_API_KEY=sk-ant-...                     # Windows: setx ANTHROPIC_API_KEY sk-ant-...
+pip install -e .                                        # or: uv pip install -e .
+claude                                                  # one time: sign in with /login, then exit
 uniharness                                              # opens http://localhost:8765
 ```
+
+If the app says Claude Code isn't signed in (this can happen on macOS, where the login lives in the Keychain), make a long-lived token instead:
+
+```bash
+claude setup-token                       # prints a token tied to your subscription
+export CLAUDE_CODE_OAUTH_TOKEN=...       # Windows: setx CLAUDE_CODE_OAUTH_TOKEN "..."
+```
+
+Make sure `ANTHROPIC_API_KEY` is **not** set, because Claude Code would bill that key instead of your plan. UniHarness drops it automatically when it starts.
 
 Then:
 
@@ -152,7 +163,8 @@ your message
 | File | Role |
 |---|---|
 | `agent.py` | The loop, the system prompt, slash commands, context trimming |
-| `llm.py` | Anthropic streaming client with prompt caching, plus a scripted fake for tests |
+| `subscription.py` | Default backend: Claude Agent SDK + Claude Code on your subscription; UniHarness tools as an in-process MCP server |
+| `llm.py` | Optional API-key backend (streaming, prompt caching) and a scripted fake for tests |
 | `tools/python_exec.py` | Sandboxed-ish Python runner; plots go to both you and the model |
 | `tools/materials.py` | Courses, PDF text extraction, BM25 search (no vector DB needed) |
 | `brain.py` | Knowledge graph: storage, dedupe/merge, graph-RAG retrieval, LLM extraction, imports |
@@ -167,9 +179,18 @@ your message
 
 To add a tool: write a function `(args, ctx) -> ToolResult`, wrap it in a `Tool(...)` with a JSON schema, and add it to a `TOOLS` list.
 
-## Model & cost
+## Subscription, models & limits
 
-Defaults to `claude-opus-5-5` for teaching quality. For a cheaper, faster option: `export UNIHARNESS_MODEL=claude-sonnet-5-5`. The top bar shows a rough running cost per session. The prices are estimates in `llm.py`; check them against current pricing. Prompt caching keeps long sessions cheaper.
+By default UniHarness runs through the **Claude Agent SDK**, which drives the Claude Code CLI bundled with it, signed in with your Claude account. Usage counts against your **plan's usage limits** (the same pool as Claude Code), not a separate bill. If you hit your limit, the app tells you; it resets on your plan's normal schedule.
+
+- Claude Code's own tools (shell, file editing, web) are **switched off** for the tutor: it only gets UniHarness's tools (Python checks, your materials, the brain, the learner model).
+- Each conversation continues one Claude Code session, so long lessons keep their context.
+- Model: Claude Code's default for your plan. Pick one with `export UNIHARNESS_MODEL=opus` (or `sonnet`, or a full model name).
+- The brain's background extraction uses `UNIHARNESS_BRAIN_MODEL` (default `sonnet`). It also counts toward your limits, and importing big PDF folders uses a fair amount, so import a few lectures first.
+
+Prefer a pay-as-you-go API key instead? `export UNIHARNESS_BACKEND=api` plus `ANTHROPIC_API_KEY`. The top bar then shows a running cost estimate.
+
+This is for running on **your own** account, for yourself. Anthropic doesn't allow products that let *other people* log in with their claude.ai accounts, so don't host it for others.
 
 Other settings (environment variables): `UNIHARNESS_MAX_STEPS`, `UNIHARNESS_PY_TIMEOUT`, `UNIHARNESS_MAX_TOKENS`, `UNIHARNESS_KEEP_TOOL_RESULTS`.
 
@@ -177,4 +198,4 @@ Other settings (environment variables): `UNIHARNESS_MAX_STEPS`, `UNIHARNESS_PY_T
 
 - `run_python` executes model-written code **on your computer** (separate process, timeout, working folder inside `data/sessions/`). It's not a security sandbox; it's meant for math. Don't point the app at materials you don't trust.
 - The server listens on `127.0.0.1` only. Don't expose it to a network.
-- Tests: `pip install -e .[dev] && pytest`. They use a scripted fake model, so no API key is needed.
+- Tests: `pip install -e .[dev] && pytest`. They replay scripted model and SDK messages, so no login or key is needed.

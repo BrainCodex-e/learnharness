@@ -22,15 +22,18 @@ class Config:
     data_dir: Path = field(
         default_factory=lambda: Path(os.environ.get("UNIHARNESS_DATA", "data")).resolve()
     )
-    # The teaching model. Opus teaches best; Sonnet is cheaper and fast.
-    model: str = field(default_factory=lambda: os.environ.get("UNIHARNESS_MODEL", "claude-opus-5-5"))
+    # "subscription" = your Claude plan via Claude Code (default, no API key)
+    # "api"          = pay-as-you-go Anthropic API key
+    backend: str = field(default_factory=lambda: os.environ.get("UNIHARNESS_BACKEND", "subscription"))
+    # The teaching model. Empty = Claude Code's default for your plan (subscription) / Opus (api).
+    model: str = field(default_factory=lambda: os.environ.get("UNIHARNESS_MODEL", ""))
     # Cheaper model for small background jobs (session titles, summaries).
     small_model: str = field(
         default_factory=lambda: os.environ.get("UNIHARNESS_SMALL_MODEL", "claude-haiku-5-5")
     )
     # Model that extracts knowledge into the brain (runs in the background).
     brain_model: str = field(
-        default_factory=lambda: os.environ.get("UNIHARNESS_BRAIN_MODEL", "claude-sonnet-5-5")
+        default_factory=lambda: os.environ.get("UNIHARNESS_BRAIN_MODEL", "sonnet")
     )
     # Extract a running session into the brain once this much new tutor text has accumulated.
     brain_auto_chars: int = field(default_factory=lambda: _env_int("UNIHARNESS_BRAIN_AUTO_CHARS", 6000))

@@ -9,6 +9,7 @@ description = "A personal teaching agent for university courses: teach, grill, p
 requires-python = ">=3.10"
 dependencies = [
   "anthropic>=0.40",
+  "claude-agent-sdk>=0.2",
   "fastapi>=0.110",
   "uvicorn>=0.29",
   "python-multipart>=0.0.9",

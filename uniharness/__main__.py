@@ -3,12 +3,16 @@
     uniharness              start the web app (http://localhost:8765)
     uniharness cli          chat in the terminal instead
     uniharness --port 9000  pick a port
+
+Runs on your Claude subscription through Claude Code by default (no API key).
+Set UNIHARNESS_BACKEND=api to use a pay-as-you-go API key instead.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import sys
 import webbrowser
 
@@ -19,11 +23,15 @@ def make_llm_factory(cfg, fake: bool):
             from .llm import FakeLLM
 
             return FakeLLM([], model="fake")
-        if not os.environ.get("ANTHROPIC_API_KEY"):
-            raise RuntimeError("ANTHROPIC_API_KEY is not set. Put it in your environment (see README).")
-        from .llm import AnthropicLLM
+        if cfg.backend == "api":
+            if not os.environ.get("ANTHROPIC_API_KEY"):
+                raise RuntimeError("UNIHARNESS_BACKEND=api needs ANTHROPIC_API_KEY.")
+            from .llm import AnthropicLLM
 
-        return AnthropicLLM(cfg.model, cfg.small_model, cfg.brain_model)
+            return AnthropicLLM(cfg.model or "claude-opus-5-5", cfg.small_model, cfg.brain_model)
+        from .subscription import SubscriptionBackend
+
+        return SubscriptionBackend(cfg.model or None, cfg.brain_model or None, os.environ.get("UNIHARNESS_CLAUDE_CLI"))
 
     return make
 
@@ -40,12 +48,24 @@ def main(argv: list[str] | None = None) -> None:
     args = ap.parse_args(argv)
 
     cfg = Config()
-    factory = make_llm_factory(cfg, args.fake)
+    if not args.fake:
+        if cfg.backend == "api":
+            if not os.environ.get("ANTHROPIC_API_KEY"):
+                print("UNIHARNESS_BACKEND=api but ANTHROPIC_API_KEY is not set.", file=sys.stderr)
+                sys.exit(1)
+        else:
+            if os.environ.pop("ANTHROPIC_API_KEY", None):
+                # Claude Code prefers an API key over your login; drop it so usage goes to your plan.
+                print("ℹ  Ignoring ANTHROPIC_API_KEY so usage counts against your Claude subscription.")
+            try:
+                import claude_agent_sdk  # noqa: F401
+            except ImportError:
+                print("The subscription backend needs claude-agent-sdk:  pip install claude-agent-sdk", file=sys.stderr)
+                sys.exit(1)
+            if not shutil.which("claude") and not os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
+                print("ℹ  Tip: sign in once with Claude Code (`claude`, then /login) so UniHarness can use your plan.")
 
-    if not args.fake and not os.environ.get("ANTHROPIC_API_KEY"):
-        print("⚠  ANTHROPIC_API_KEY is not set. Get a key at console.anthropic.com, then:\n"
-              "   export ANTHROPIC_API_KEY=sk-ant-...   (Windows: setx ANTHROPIC_API_KEY sk-ant-...)", file=sys.stderr)
-        sys.exit(1)
+    factory = make_llm_factory(cfg, args.fake)
 
     if args.mode == "cli":
         from .cli import run_cli
@@ -59,7 +79,8 @@ def main(argv: list[str] | None = None) -> None:
 
     app = create_app(cfg, factory)
     url = f"http://{args.host}:{args.port}"
-    print(f"UniHarness running at {url}  ·  data in {cfg.data_dir}  ·  model {cfg.model}")
+    who = "your Claude subscription (via Claude Code)" if cfg.backend != "api" else "Anthropic API key"
+    print(f"UniHarness running at {url}  ·  data in {cfg.data_dir}  ·  using {who}")
     if not args.no_browser:
         try:
             webbrowser.open(url)

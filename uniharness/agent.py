@@ -265,6 +265,11 @@ class Agent:
         if s.title == "New session" and text:
             s.title = text[:60] + ("…" if len(text) > 60 else "")
 
+        if hasattr(self.llm, "run_turn"):
+            # Subscription backend: Claude Code runs the tool loop; we just relay its events.
+            yield from self.llm.run_turn(self, content)
+            return
+
         tool_specs = [t.spec() for t in self.tools.values()]
         for step in range(self.cfg.max_steps):
             result: TurnResult | None = None
@@ -339,6 +344,9 @@ class Agent:
             {"id": n["id"], "statement": n["statement"], "kind": n["kind"]} for n in self.brain.session_nodes(self.session.id)
         ][-40:]
         st["brain"] = self.brain.stats()
+        st["billing"] = getattr(self.llm, "billing", "api")
+        if st["billing"] == "subscription":
+            st["cost_usd"] = 0  # covered by your plan; nothing to meter
         st["courses"] = self.materials.courses()
         a = (load_profile(self.cfg.profile_path).get("adhd") or {})
         st["break_every"] = a.get("break_every_minutes") if a.get("enabled") else None

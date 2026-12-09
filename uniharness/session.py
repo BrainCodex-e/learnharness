@@ -24,6 +24,7 @@ class Session:
     phase: str | None = None  # "probe" while measuring what the learner knows, then "teach"
     assessment: dict | None = None  # result of the probe: goal, strands, floor, ceiling, start point
     brain_upto: int = 0  # messages before this index have been extracted into the brain
+    sdk_session_id: str | None = None  # Claude Code session this conversation continues (subscription backend)
     messages: list = field(default_factory=list)  # Anthropic-format messages
     tool_meta: dict = field(default_factory=dict)  # tool_use_id -> {summary, images} for the UI
     started_at: float = field(default_factory=time.time)
