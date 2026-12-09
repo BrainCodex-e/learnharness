@@ -368,6 +368,8 @@ class Agent:
         elif self.session.course:
             ap = self.learner.course(self.session.course).get("active_plan")
             st["resumable_plan"] = {"goal": ap["goal"], **{k: v for k, v in plan_progress(ap).items() if k != "statuses"}} if ap and not ap.get("completed") else None
+        if self.memory.fired:
+            st["recall"] = self.memory.fired
         st["billing"] = getattr(self.llm, "billing", "api")
         if st["billing"] != "api":
             st["cost_usd"] = 0  # covered by your plan (or local): nothing to meter

@@ -68,6 +68,8 @@ class MemoryGraph:
         self.adj: dict[str, list[tuple[str, str, float]]] = {}
         self._bm25 = None
         self._ids: list[str] = []
+        self.fired: dict | None = None  # the last recall, for the UI to replay as neurons firing
+        self.fire_seq = 0
 
     # ------------------------------------------------------------------ build
     def _signature(self):
@@ -234,7 +236,9 @@ class MemoryGraph:
     def retrieve(self, query: str, course: str | None = None, quotas: dict | None = None) -> dict[str, list[str]]:
         self.ensure()
         q = quotas or {"fact": 10, "concept": 6, "misconception": 4, "session": 3, "source": 4, "exam": 2}
-        act = self.spread(self.seeds(query, course))
+        seeds = self.seeds(query, course)
+        act = self.spread(seeds)
+        self._record_fire(seeds, act, query)
         cut = 0.02 * max(act.values(), default=1)  # relative: keep what's meaningfully connected
         by_type: dict[str, list[tuple[str, float]]] = defaultdict(list)
         for nid, a in act.items():
@@ -242,6 +246,21 @@ class MemoryGraph:
             if n and n["type"] in q and a > cut:
                 by_type[n["type"]].append((nid, a))
         return {t: [nid for nid, _ in sorted(v, key=lambda x: -x[1])[: q[t]]] for t, v in by_type.items()}
+
+    def _record_fire(self, seeds: dict, act: dict, query: str, top: int = 40) -> None:
+        """Remember which memories lit up (seeds first, then by activation) and the links between them."""
+        if not act:
+            return
+        mx = max(act.values())
+        ranked = [n for n, _ in sorted(act.items(), key=lambda x: -x[1]) if self.nodes.get(n, {}).get("type") != "course"][:top]
+        keep = set(ranked)
+        self.fire_seq += 1
+        self.fired = {
+            "seq": self.fire_seq,
+            "query": query[:120],
+            "nodes": [{"id": n, "a": round(act[n] / mx, 3), "seed": n in seeds} for n in ranked],
+            "edges": [[a, b] for a, b, _ in self.edges if a in keep and b in keep],
+        }
 
     # -------------------------------------------------------------- context
     def context_for(self, query: str, course: str | None = None) -> str:

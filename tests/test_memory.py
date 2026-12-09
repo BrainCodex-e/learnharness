@@ -133,3 +133,15 @@ def test_session_index(cfg):
     s.save(cfg.sessions_dir)
     lst = Session.list(cfg.sessions_dir)
     assert lst[0]["title"] == "renamed" and len(lst) == 1
+
+
+def test_recall_is_recorded_for_the_firing_animation(world):
+    a, _ = world
+    list(a.send("/course Probability"))
+    a.llm.script = [[{"type": "text", "text": "ok"}]]
+    evs = list(a.send("distribution of a sum of independent random variables"))
+    rec = [e for e in evs if e["type"] == "state"][-1]["state"]["recall"]
+    assert rec["seq"] >= 1 and rec["nodes"][0]["a"] == 1.0
+    assert any(n["seed"] for n in rec["nodes"]) and all(not n["id"].startswith("course:") for n in rec["nodes"])
+    ids = {n["id"] for n in rec["nodes"]}
+    assert "concept:convolution" in ids and all(a_ in ids and b_ in ids for a_, b_ in rec["edges"])

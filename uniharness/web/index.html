@@ -183,6 +183,14 @@ body.brain #scroll, body.brain .composer{display:none}
 #bsvg{flex:1;width:100%;min-height:0;cursor:grab;background:radial-gradient(circle at 1px 1px, var(--line) 1px, transparent 0) 0 0/22px 22px}
 #bsvg text{font-size:11px;fill:var(--ink);pointer-events:none;paint-order:stroke;stroke:var(--bg);stroke-width:3px}
 .blegend span{white-space:nowrap}
+#b3d{flex:1;min-height:0;display:none;background:#000;position:relative;overflow:hidden}
+body.b3d #b3d{display:block} body.b3d #bsvg{display:none}
+body.b3d .blegend{background:rgba(10,12,20,.75);color:#a5acb8;border-color:#1f2430}
+.bfire{position:absolute;left:50%;top:120px;transform:translateX(-50%);background:rgba(10,14,24,.8);color:#cfe9ff;border:1px solid #23304a;border-radius:99px;padding:5px 14px;font-size:13px;opacity:0;transition:opacity .6s;pointer-events:none;z-index:3;white-space:nowrap}
+.bfire.on{opacity:1}
+.tip3d{background:rgba(8,10,18,.9);color:#e6edf7;border:1px solid #2a3348;border-radius:8px;padding:5px 9px;font:12.5px var(--font);max-width:320px;white-space:normal}
+@keyframes brainpulse{0%{box-shadow:0 0 0 0 rgba(45,212,191,.7)}100%{box-shadow:0 0 0 12px rgba(45,212,191,0)}}
+#brainBtn.firing{animation:brainpulse 1.1s ease-out 3}
 .blayers{display:flex;flex-wrap:wrap;gap:6px;padding:8px 14px;border-bottom:1px solid var(--line);font-size:13px}
 .blayers label{display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border:1px solid var(--line);border-radius:99px;cursor:pointer;background:var(--panel);user-select:none}
 .blayers label.on{background:var(--accent-soft);border-color:var(--accent)}
@@ -311,10 +319,13 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-
           <input id="bQuery" placeholder="Search your memory… (e.g. stability, enzyme, contract)">
           <button class="btn" id="bImport" title="Read this course's files into the brain">⤓ Import course files</button>
           <span class="muted" id="bJob"></span>
+          <button class="btn" id="bMode" title="Switch between the 3D neural view and the flat map">2D</button>
           <button class="btn" id="bClose">← Back to chat</button>
         </div>
         <div class="blayers" id="bLayers"></div>
         <svg id="bsvg"></svg>
+        <div id="b3d"></div>
+        <div id="bFire" class="bfire"></div>
         <div class="bempty" id="bEmpty" hidden></div>
         <div class="blegend"><span><b style="color:var(--good)">●</b> solid</span><span><b style="color:var(--accent)">●</b> learning</span><span><b style="color:var(--warn)">●</b> shaky</span><span><b style="color:var(--faint)">●</b> untested</span><span>● fact · ■ concept · ▲ mistake · ◆ lesson · ▪ source · ★ deadline · ⬡ course</span><span>◎ in 2+ courses</span></div>
       </div>
@@ -497,6 +508,7 @@ function applyState(st){
   $("#probeBadge").hidden = st.phase !== "probe";
   $("#brainCount").textContent = (st.brain && st.brain.nodes) || 0;
   if (st.agent) $("#agentName").textContent = st.agent;
+  if (st.recall) onRecall(st.recall);
   const lk = st.session_knowledge || [];
   $("#learnedSec").hidden = !lk.length;
   $("#learnedList").innerHTML = lk.slice().reverse().map(n => `<li data-id="${n.id}">${renderMd(n.statement).replace(/^<p>|<\/p>\s*$/g, "")}</li>`).join("");
@@ -744,7 +756,7 @@ function openBrain(opts = {}){
   B.focus = opts.focus ? (opts.focus.includes(":") ? opts.focus : "fact:" + opts.focus) : null;
   loadBrain();
 }
-function closeBrain(){ document.body.classList.remove("brain"); if (B.sim) B.sim.stop(); }
+function closeBrain(){ document.body.classList.remove("brain"); if (B.sim) B.sim.stop(); if (G3.graph) G3.graph.pauseAnimation(); }
 function renderLayers(counts){
   $("#bLayers").innerHTML = LAYERS.map(([t, l]) => `<label class="${B.layers.has(t) ? "on" : ""}"><input type="checkbox" data-t="${t}" ${B.layers.has(t) ? "checked" : ""}>${l} <span class="n">${counts[t] || 0}</span></label>`).join("");
   $("#bLayers").querySelectorAll("input").forEach(i => i.onchange = () => { i.checked ? B.layers.add(i.dataset.t) : B.layers.delete(i.dataset.t); loadBrain(); });
@@ -764,6 +776,10 @@ async function loadBrain(){
   if (B.focus) showNode(B.focus);
 }
 function drawBrain(d){
+  if (G3.enabled && webglOK()){ document.body.classList.add("b3d"); draw3D(d); }
+  else { document.body.classList.remove("b3d"); drawBrain2D(d); }
+}
+function drawBrain2D(d){
   const svg = d3.select("#bsvg"); svg.selectAll("*").remove();
   const empty = $("#bEmpty");
   if (!d.nodes.length){
@@ -834,6 +850,165 @@ function drawBrain(d){
       node.attr("transform", n => `translate(${n.x},${n.y})`);
     });
 }
+/* ---------------- 3D neural view ---------------- */
+const G3 = { enabled: (localStorage.getItem("uh_3d") ?? "1") === "1", graph:null, loading:null, objs:new Map(), lastSeq:0, pendingFire:null, labels:[] };
+function webglOK(){ try { const c = document.createElement("canvas"); return !!(c.getContext("webgl2") || c.getContext("webgl")); } catch(e){ return false; } }
+function load3D(){
+  if (window.ForceGraph3D) return Promise.resolve();
+  if (!G3.loading) G3.loading = new Promise((ok, bad) => { const sc = document.createElement("script"); sc.src = "/vendor/graph3d.min.js"; sc.onload = ok; sc.onerror = bad; document.head.appendChild(sc); });
+  return G3.loading;
+}
+function hueOf(key){ let h = 0; for (const ch of String(key)) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; }
+function rawClusterOf(n){
+  if (n.type === "fact") return (n.courses || [])[0] || "shared";
+  if (n.type === "concept") return Object.keys(n.per_course || {})[0] || "shared";
+  if (n.type === "course") return n.id.slice(7);
+  if (n.type === "source") return (n.ref || "").split("/")[0] || "web";
+  return n.course || "shared";
+}
+let GLOW = null;
+function glowTexture(){
+  if (GLOW) return GLOW;
+  const c = document.createElement("canvas"); c.width = c.height = 128; const x = c.getContext("2d");
+  const g = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+  g.addColorStop(0, "rgba(255,255,255,1)"); g.addColorStop(.18, "rgba(255,255,255,.85)"); g.addColorStop(.42, "rgba(255,255,255,.22)"); g.addColorStop(1, "rgba(255,255,255,0)");
+  x.fillStyle = g; x.fillRect(0, 0, 128, 128);
+  GLOW = new THREE.CanvasTexture(c); return GLOW;
+}
+function textSprite(text, color){
+  const c = document.createElement("canvas"), x = c.getContext("2d"), fs = 44;
+  x.font = `600 ${fs}px ui-sans-serif, system-ui, sans-serif`; const w = Math.ceil(x.measureText(text).width) + 20;
+  c.width = w; c.height = fs + 20; x.font = `600 ${fs}px ui-sans-serif, system-ui, sans-serif`;
+  x.fillStyle = color; x.globalAlpha = .9; x.fillText(text, 10, fs);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map:new THREE.CanvasTexture(c), transparent:true, depthWrite:false, opacity:.55 }));
+  sp.scale.set(w / 7, (fs + 20) / 7, 1); return sp;
+}
+function clusterHue(k){ return (G3.hues && G3.hues[k] != null) ? G3.hues[k] : hueOf(k); }
+function nodeColor(n){
+  const h = clusterHue(n._c || rawClusterOf(n));
+  if (n.type === "misconception") return new THREE.Color("hsl(355, 90%, 62%)");
+  if (n.type === "session") return new THREE.Color("hsl(268, 85%, 72%)");
+  if (n.type === "exam") return new THREE.Color("hsl(40, 95%, 60%)");
+  if (n.type === "source") return new THREE.Color("hsl(215, 25%, 62%)");
+  if (n.type === "course") return new THREE.Color(`hsl(${h}, 70%, 78%)`);
+  const m = n.mastery;  // your mastery: solid glows bright in the cluster's hue, shaky runs warm, untested is dim
+  if (m === "shaky") return new THREE.Color(`hsl(${(h + 330) % 360}, 85%, 62%)`).lerp(new THREE.Color("hsl(25, 95%, 58%)"), .55);
+  return new THREE.Color(`hsl(${h}, ${m ? 85 : 45}%, ${m === "solid" ? 80 : m === "learning" ? 68 : 55}%)`);
+}
+const SIZE = { fact:3.6, concept:6, misconception:5, session:5.2, source:3.8, exam:5.6, course:8 };
+async function draw3D(d){
+  try { await load3D(); } catch(e){ G3.enabled = false; return drawBrain(d); }
+  const el = $("#b3d");
+  if (!d.nodes.length){ $("#bEmpty").hidden = false; return; }
+  const nodes = d.nodes.map(n => ({ ...n })), byId = new Map(nodes.map(n => [n.id, n]));
+  const links = d.edges.filter(e => byId.has(e.from) && byId.has(e.to)).map(e => ({ source:e.from, target:e.to, kind:e.kind }));
+  const cs = {}; nodes.filter(n => n.type === "concept").forEach(n => { n.mastery = bestStatus(n.per_course); cs[n.id] = n.mastery; });
+  links.filter(l => l.kind === "about").forEach(l => { const f = byId.get(l.source), m = cs[l.target]; if (f && m && (!f.mastery || RANK[m] > RANK[f.mastery])) f.mastery = m; });
+  const deg = new Map(); links.forEach(l => { deg.set(l.source, (deg.get(l.source)||0)+1); deg.set(l.target, (deg.get(l.target)||0)+1); });
+  // nodes without a course of their own (web sources, untested concepts) join the cluster of their neighbours
+  const nb = new Map(); links.forEach(l => { (nb.get(l.source) || nb.set(l.source, []).get(l.source)).push(l.target); (nb.get(l.target) || nb.set(l.target, []).get(l.target)).push(l.source); });
+  const own = n => { const c = rawClusterOf(n); return (c === "shared" || c === "web" || c.endsWith(":")) ? null : c; };
+  nodes.forEach(n => n._c = own(n));
+  for (let pass = 0; pass < 3; pass++) nodes.forEach(n => { if (n._c) return; const votes = {};
+    (nb.get(n.id) || []).forEach(m => { const c = byId.get(m)?._c; if (c) votes[c] = (votes[c] || 0) + 1; });
+    const best = Object.entries(votes).sort((a, b) => b[1] - a[1])[0]; if (best) n._c = best[0]; });
+  nodes.forEach(n => n._c = n._c || "shared");
+  const clusterOf = n => n._c;
+  // clusters sit on a sphere (golden-angle spiral) so courses become separate glowing regions
+  const keys = [...new Set(nodes.map(clusterOf))].sort(), R = 40 + 13 * Math.sqrt(nodes.length), centers = {};
+  G3.hues = {}; keys.forEach((k, i) => G3.hues[k] = Math.round((205 + i * 137.508) % 360));  // golden-angle: neighbours never share a hue
+  G3.R = R;
+  keys.forEach((k, i) => { const y = keys.length === 1 ? 0 : 1 - 2 * (i + .5) / keys.length, r = Math.sqrt(1 - y*y), th = i * 2.39996;
+    centers[k] = { x: R * r * Math.cos(th), y: R * y * .8, z: R * r * Math.sin(th) }; });
+  nodes.forEach(n => { const c = centers[clusterOf(n)]; n.x = c.x + (Math.random() - .5) * 30; n.y = c.y + (Math.random() - .5) * 30; n.z = c.z + (Math.random() - .5) * 30; });
+  G3.objs.clear(); G3.byId = byId;
+  if (!G3.graph){
+    G3.graph = ForceGraph3D({ controlType:"orbit" })(el)
+      .backgroundColor("#000000").showNavInfo(false).nodeId("id")
+      .nodeLabel(n => `<div class="tip3d"><b>${esc(n.type === "misconception" ? "mistake" : n.type === "session" ? "lesson" : n.type)}</b> · ${esc(n.text || n.label)}</div>`)
+      .nodeThreeObject(n => {
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map:glowTexture(), color:nodeColor(n), transparent:true, depthWrite:false, blending:THREE.AdditiveBlending }));
+        const s = (SIZE[n.type] || 5) * (1 + .18 * Math.sqrt(deg.get(n.id) || 0)) * ((n.type === "fact" || n.type === "concept") && !n.mastery ? .8 : 1);
+        sp.scale.set(s * 3, s * 3, 1); sp.userData = { base: s * 3, color: sp.material.color.clone() };
+        G3.objs.set(n.id, sp); return sp;
+      })
+      .linkColor(l => { const a = typeof l.source === "object" ? l.source : G3.byId.get(l.source), b = typeof l.target === "object" ? l.target : G3.byId.get(l.target);
+        return a && b && a._c !== b._c ? "hsl(210, 30%, 32%)" : `hsl(${clusterHue((a && a._c) || "x")}, 55%, 76%)`; })  // bridges between courses: faint filaments
+      .linkCurvature(l => { const a = typeof l.source === "object" ? l.source : G3.byId.get(l.source), b = typeof l.target === "object" ? l.target : G3.byId.get(l.target);
+        return a && b && a._c !== b._c ? .35 : .08; })
+      .linkOpacity(.34).linkWidth(0)
+      .linkDirectionalParticleWidth(1.4).linkDirectionalParticleSpeed(.012).linkDirectionalParticleColor(() => "#e8f6ff")
+      .onNodeClick(n => { flyTo(n); showNode(n.id); })
+      .onBackgroundClick(() => { G3.graph.controls().autoRotate = true; });
+    const ctl = G3.graph.controls(); ctl.autoRotate = true; ctl.autoRotateSpeed = .35; ctl.enableDamping = true;
+    let idle; ctl.addEventListener("start", () => { ctl.autoRotate = false; clearTimeout(idle); });
+    ctl.addEventListener("end", () => { idle = setTimeout(() => ctl.autoRotate = true, 9000); });
+    const sc = G3.graph.scene(); sc.fog = new THREE.FogExp2(0x000000, .0011);
+    try {
+      const bloom = new UnrealBloomPass(new THREE.Vector2(el.clientWidth, el.clientHeight), 1.05, .6, .12);
+      G3.graph.postProcessingComposer().addPass(bloom);
+    } catch(e){ console.warn("bloom unavailable", e); }
+    G3.graph.onEngineTick(() => placeLabels());
+    new ResizeObserver(() => { if (G3.graph) G3.graph.width(el.clientWidth).height(el.clientHeight); }).observe(el);
+  }
+  // pull each node toward its cluster's centre: dendrite clusters instead of one hairball
+  G3.graph.d3Force("cluster", alpha => { for (const n of nodes){ const c = centers[clusterOf(n)]; const k = .14 * alpha;
+      n.vx += (c.x - n.x) * k; n.vy += (c.y - n.y) * k; n.vz += (c.z - n.z) * k; } });
+  G3.graph.d3Force("charge").strength(n => n.type === "course" ? -260 : -38);
+  G3.graph.d3Force("link").distance(l => ({ about:14, because:20, needed_for:34, covers:55, in:50, for:50 }[l.kind] || 24)).strength(l => { const a = typeof l.source === "object" ? l.source : byId.get(l.source), b = typeof l.target === "object" ? l.target : byId.get(l.target);
+      if (["covers","in","for"].includes(l.kind)) return .03; return a && b && a._c !== b._c ? .015 : .6; });  // bridges between courses stay long and loose
+  G3.graph.width(el.clientWidth).height(el.clientHeight).resumeAnimation().graphData({ nodes, links });
+  // floating cluster names
+  const sc = G3.graph.scene(); G3.labels.forEach(l => sc.remove(l.sprite)); G3.labels = [];
+  const names = Object.fromEntries(((state.st||{}).courses || []).map(c => [c.slug, c.name]));
+  keys.forEach(k => { const sp = textSprite(names[k] || (k === "shared" ? "Shared" : k), `hsl(${clusterHue(k)}, 75%, 78%)`);
+    const f = Math.max(1, R / 110); sp.scale.multiplyScalar(f); sc.add(sp); G3.labels.push({ key:k, sprite:sp }); });
+  G3.nodes = nodes; G3.clusterOf = clusterOf;
+  setTimeout(() => G3.graph.zoomToFit(900, 40), 1600);
+  if (G3.pendingFire){ const f = G3.pendingFire; G3.pendingFire = null; setTimeout(() => fire(f), 2200); }
+}
+function placeLabels(){
+  if (!G3.nodes) return;
+  const acc = {}; for (const n of G3.nodes){ const k = n._c, a = acc[k] || (acc[k] = { x:0, y:0, z:0, c:0, top:-1e9 });
+    a.x += n.x || 0; a.z += n.z || 0; a.c++; a.top = Math.max(a.top, n.y || 0); }
+  G3.labels.forEach(l => { const a = acc[l.key]; if (a && a.c) l.sprite.position.set(a.x / a.c, a.top + 10 + (G3.R || 100) * .06, a.z / a.c); });
+}
+function flyTo(n){
+  const dist = 90, r = 1 + dist / Math.hypot(n.x || 1, n.y || 1, n.z || 1);
+  G3.graph.controls().autoRotate = false;
+  G3.graph.cameraPosition({ x:(n.x||0) * r, y:(n.y||0) * r, z:(n.z||0) * r }, n, 1400);
+}
+// ---- memory firing: what the tutor recalled lights up, and pulses run along the links between them
+function fire(rec){
+  if (!G3.graph || !rec) return;
+  const ids = new Set(rec.nodes.map(x => x.id)), act = Object.fromEntries(rec.nodes.map(x => [x.id, x]));
+  const order = [...rec.nodes].sort((a, b) => (b.seed - a.seed) || (b.a - a.a));
+  order.forEach((x, i) => setTimeout(() => flash(x.id, .6 + x.a * 1.4), x.seed ? 0 : 350 + i * 45));
+  const gl = G3.graph.graphData().links;
+  const id = v => typeof v === "object" ? v.id : v;
+  const lit = gl.filter(l => ids.has(id(l.source)) && ids.has(id(l.target)));
+  lit.forEach((l, i) => setTimeout(() => { G3.graph.emitParticle(l); setTimeout(() => G3.graph.emitParticle(l), 500); }, 250 + i * 30));
+  const box = $("#bFire"); box.textContent = `⚡ recalled ${rec.nodes.length} memories for “${rec.query.slice(0, 50)}${rec.query.length > 50 ? "…" : ""}”`;
+  box.classList.add("on"); clearTimeout(G3.fireT); G3.fireT = setTimeout(() => box.classList.remove("on"), 4500);
+}
+function flash(idv, strength){
+  const sp = G3.objs.get(idv); if (!sp) return;
+  const { base, color } = sp.userData, white = new THREE.Color("#ffffff"), t0 = performance.now(), dur = 2600;
+  const step = now => { const t = Math.min(1, (now - t0) / dur), e = Math.pow(1 - t, 2.2);
+    const s = base * (1 + strength * 1.05 * e); sp.scale.set(s, s, 1);
+    sp.material.color.copy(color).lerp(white, .65 * e); if (t < 1) requestAnimationFrame(step); else { sp.scale.set(base, base, 1); sp.material.color.copy(color); } };
+  requestAnimationFrame(step);
+}
+function onRecall(rec){
+  if (!rec || rec.seq === G3.lastSeq) return;
+  const first = G3.lastSeq === 0; G3.lastSeq = rec.seq;
+  if (first && !state.busy) return;  // an old recall from before the page loaded: nothing to show
+  if (document.body.classList.contains("brain") && G3.graph && document.body.classList.contains("b3d")) fire(rec);
+  else { G3.pendingFire = rec; const b = $("#brainBtn"); b.classList.remove("firing"); void b.offsetWidth; b.classList.add("firing"); }
+}
+$("#bMode").onclick = () => { G3.enabled = !G3.enabled; localStorage.setItem("uh_3d", G3.enabled ? "1" : "0"); $("#bMode").textContent = G3.enabled ? "2D" : "3D"; if (!G3.enabled && G3.graph) G3.graph.pauseAnimation(); loadBrain(); };
+$("#bMode").textContent = G3.enabled ? "2D" : "3D";
+
 const LINK_NAMES = { "because→":"Leads to", "←because":"Because of", "about→":"About", "←about":"Facts about it", "←mistake":"Mistakes caught",
   "mistake→":"About concept", "needed_for→":"Needed for", "←needed_for":"Builds on", "taught→":"Taught", "←taught":"Taught in lesson",
   "practised→":"Practised", "←practised":"Practised in lesson", "from→":"From source", "←from":"Facts from it", "tests→":"Tests", "←tests":"On deadline",
@@ -841,7 +1016,7 @@ const LINK_NAMES = { "because→":"Leads to", "←because":"Because of", "about�
 const TICON = { fact:"●", concept:"■", misconception:"▲", session:"◆", source:"▪", exam:"★", course:"⬡" };
 async function showNode(id){
   B.focus = id;
-  if (B.nodeSel) B.nodeSel.selectAll("circle,rect,path").attr("stroke", n => n.id === id ? "var(--ink)" : (n.type === "course" ? "var(--ink)" : "var(--panel)")).attr("stroke-width", n => n.id === id ? 3 : (n.type === "course" ? 2 : 1.5));
+  if (B.nodeSel && !document.body.classList.contains("b3d")) B.nodeSel.selectAll("circle,rect,path").attr("stroke", n => n.id === id ? "var(--ink)" : (n.type === "course" ? "var(--ink)" : "var(--panel)")).attr("stroke-width", n => n.id === id ? 3 : (n.type === "course" ? 2 : 1.5));
   const r = await fetch(`/api/memory/node/${encodeURIComponent(id)}`); if (!r.ok) return;
   const n = await r.json(), md = t => renderMd(t);
   const courseName = slug => (((state.st||{}).courses||[]).find(c => c.slug === slug) || {name:slug}).name;

@@ -117,7 +117,13 @@ So asking about the distribution of X+Y in Probability also brings back the conv
 
 **How it fills up:** the tutor writes facts as steps land (`brain_add`); a background extractor reads what was taught (in long sessions and at `/done`); course files and web pages can be imported; the learner model, lessons, plans and deadlines join automatically.
 
-**Browsing:** 🧠 (Ctrl+B) opens the memory graph. Toggle layers (facts, concepts, mistakes, lessons, sources, deadlines, courses), filter by course or session, search, and click any node. Concepts show your mastery per course and their mistakes and prerequisites; lessons can be reopened or turned into a recap quiz; mistakes have *Check if I still think this*.
+**Browsing:** 🧠 (Ctrl+B) opens your memory as a **3D neural cloud**: each course is a glowing cluster of neurons in its own colour, reasoning chains are the dendrites inside it, and faint curved filaments bridge courses. Your mastery tints each neuron (bright = solid, warm = shaky, dim = untested). It rotates slowly; drag to orbit, scroll to zoom, click a neuron to fly to it.
+
+**Watch your memory fire.** Whenever the tutor recalls memory for your message, the recalled neurons light up (the direct matches first, then what they're linked to) and pulses travel along the links between them: the graph-RAG walk, made visible. If the 🧠 view is closed, the 🧠 button pulses and the firing replays when you open it.
+
+Prefer a flat map? The **2D** button switches (it remembers your choice). The 3D view needs WebGL, which any laptop GPU (including integrated graphics) handles; without WebGL it falls back to 2D automatically.
+
+The memory graph view also lets you toggle layers (facts, concepts, mistakes, lessons, sources, deadlines, courses), filter by course or session, search, and click any node. Concepts show your mastery per course and their mistakes and prerequisites; lessons can be reopened or turned into a recap quiz; mistakes have *Check if I still think this*.
 
 The files stay the source of truth; `memory.py` joins them into the graph and caches it until something changes. The extractor model is `UNIHARNESS_BRAIN_MODEL`, or pick a separate agent for background brain work in 🤖.
 
@@ -207,7 +213,7 @@ your message
 | `tools/session_tools.py` | Plan, parking lot, locked practice answers, mode switching, wrap-up |
 | `prompts/base.md` | The teaching approach: edit it to change how it teaches everywhere |
 | `skills/*.md` | The modes |
-| `server.py`, `web/index.html` | Local web app (FastAPI + server-sent events, KaTeX math, d3 graph view, all bundled offline) |
+| `server.py`, `web/index.html` | Local web app (FastAPI + server-sent events, KaTeX math, 3D memory view with three.js + 3d-force-graph, d3 maps, all bundled offline) |
 
 To add a tool: write a function `(args, ctx) -> ToolResult`, wrap it in a `Tool(...)` with a JSON schema, and add it to a `TOOLS` list.
 
