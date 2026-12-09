@@ -40,6 +40,15 @@ class Session:
     def save(self, sessions_dir: Path) -> None:
         self.last_active = time.time()
         write_json(self.path(sessions_dir), asdict(self))
+        # small index of all sessions, so listing and the memory graph never read full transcripts
+        idx_path = sessions_dir / "_index.json"
+        idx = read_json(idx_path, {})
+        idx[self.id] = self.meta()
+        write_json(idx_path, idx)
+
+    def meta(self) -> dict:
+        return {"id": self.id, "title": self.title, "course": self.course, "skill": self.skill,
+                "last_active": self.last_active, "ended": self.ended}
 
     @classmethod
     def load(cls, sessions_dir: Path, session_id: str) -> "Session":
@@ -51,8 +60,11 @@ class Session:
 
     @staticmethod
     def list(sessions_dir: Path, limit: int = 30) -> list[dict]:
+        idx = read_json(sessions_dir / "_index.json", None)
+        if idx:
+            return sorted(idx.values(), key=lambda d: d["id"], reverse=True)[:limit]
         out = []
-        for p in sorted(sessions_dir.glob("*.json"), reverse=True)[:limit]:
+        for p in sorted((p for p in sessions_dir.glob("*.json") if not p.name.startswith("_")), reverse=True)[:limit]:
             d = read_json(p, None)
             if d:
                 out.append(

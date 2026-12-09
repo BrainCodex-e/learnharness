@@ -10,13 +10,14 @@ LEVELS = {"solid": "✅", "partial": "🟡", "gap": "⭕", "untested": "·"}
 
 # --------------------------------------------------------------------- brain
 def t_search(args, ctx: ToolContext) -> ToolResult:
-    scope = args.get("scope", "all")
-    course = ctx.session.course
-    hits = ctx.brain.search(args["query"], course, int(args.get("k", 10)), only_course=(scope == "course"))
-    if not hits:
-        return ToolResult("Nothing in the brain matches yet.", summary="no matches")
-    nodes, chains = ctx.brain.expand([h for h, _ in hits], limit=30)
-    return ToolResult(ctx.brain.describe(nodes, chains, ctx.learner.mastery_map()), summary=f"brain: {len(hits)} related")
+    from ..memory import memory_for
+
+    mem = memory_for(ctx.cfg, ctx.brain, ctx.learner, ctx.materials)
+    text = mem.context_for(args["query"], ctx.session.course)
+    if not text:
+        return ToolResult("Nothing in memory matches yet.", summary="no matches")
+    n = text.count("\n- ") + text.count("\n[")
+    return ToolResult(text, summary=f"memory: {n} related")
 
 
 def t_add(args, ctx: ToolContext) -> ToolResult:
@@ -28,6 +29,14 @@ def t_add(args, ctx: ToolContext) -> ToolResult:
 
 
 def t_node(args, ctx: ToolContext) -> ToolResult:
+    if ":" in args["id"]:  # any memory node: concept:…, session:…, source:…, mis:…
+        from ..memory import memory_for
+
+        d = memory_for(ctx.cfg, ctx.brain, ctx.learner, ctx.materials).detail(args["id"])
+        if not d:
+            return ToolResult("No such memory node.", is_error=True)
+        lines = [f"{d['type']}: {d['text']}"] + [f"{k}: " + "; ".join(f"[{x['id']}] {x['label']}" for x in v) for k, v in d["links"].items()]
+        return ToolResult("\n".join(lines), summary=d["label"][:40])
     d = ctx.brain.node_detail(args["id"])
     if not d:
         return ToolResult("No such node.", is_error=True)
@@ -106,9 +115,10 @@ CHAIN_ITEM = EXTRACT_SCHEMA["properties"]["chains"]["items"]
 TOOLS = [
     Tool(
         "brain_search",
-        "Search the learner's knowledge brain (graph of propositions learned across ALL courses and imported materials). "
-        "Returns matching propositions plus the reasoning chains around them (why they hold, what they lead to) and the "
-        "learner's mastery. Use to find what they already know, and to connect a new idea to something from another course.",
+        "Search the learner's whole memory graph (all courses): facts with their reasoning chains, their mastery of the "
+        "concepts involved, misconceptions caught before, past lessons on it, the sources, related deadlines. Retrieval follows "
+        "links a few steps out, so it surfaces connected things too. Use it to find what they know, what tripped them up, and "
+        "bridges to other courses.",
         obj(
             {
                 "query": {"type": "string"},
@@ -139,7 +149,8 @@ TOOLS = [
     ),
     Tool(
         "brain_node",
-        "Look at one brain node in full: why it holds, what it leads to, where it came from.",
+        "Look at one memory node in full: a fact (n12: why it holds, what it leads to, where it came from) or any other "
+        "node id from brain_search (concept:…, session:…, source:…).",
         obj({"id": {"type": "string"}}, ["id"]),
         t_node,
         label="Looking in your brain",

@@ -56,6 +56,9 @@ class Brain:
         self.nodes: dict[str, dict] = d.get("nodes", {})
         self.chains: dict[str, dict] = d.get("chains", {})
         self.imports: dict[str, float] = d.get("imports", {})
+        # concept -> concept "needed for" links, learned from plan maps: {key: {from, to, courses, count}}
+        self.concept_links: dict[str, dict] = d.get("concept_links", {})
+        self.version = 0  # bumps on every change; lets the memory graph know when to rebuild
         self.seq: int = d.get("seq", 0)
         self._tri = {k: trigrams(v["statement"]) for k, v in self.nodes.items()}
         self._index: tuple[list[str], BM25] | None = None
@@ -63,9 +66,11 @@ class Brain:
     # ------------------------------------------------------------- persistence
     def save(self) -> None:
         with self.lock:
+            self.version += 1
             write_json(
                 self.path,
-                {"version": 1, "seq": self.seq, "nodes": self.nodes, "chains": self.chains, "imports": self.imports},
+                {"version": 1, "seq": self.seq, "nodes": self.nodes, "chains": self.chains, "imports": self.imports,
+                 "concept_links": self.concept_links},
             )
 
     def _id(self, prefix: str) -> str:
@@ -194,6 +199,18 @@ class Brain:
                         chains.append(cid)
             self.save()
         return {"created": created, "reused": reused, "chains": chains}
+
+    def link_concepts(self, a: str, b: str, course: str | None = None) -> None:
+        """Record that concept a is needed before concept b (from a plan map)."""
+        a, b = a.strip(), b.strip()
+        if not a or not b or slugify(a) == slugify(b):
+            return
+        with self.lock:
+            key = f"{slugify(a)}>{slugify(b)}"
+            link = self.concept_links.setdefault(key, {"from": a, "to": b, "courses": [], "count": 0})
+            link["count"] += 1
+            if course and course not in link["courses"]:
+                link["courses"].append(course)
 
     def delete_node(self, nid: str) -> bool:
         with self.lock:

@@ -175,6 +175,25 @@ def create_app(cfg: Config, make_llm, make_brain=None, managed: bool = False) ->
             n["mastery"] = max(ms, key=["shaky", "learning", "solid"].index) if ms else None
         return {**g, "stats": b.stats(), "courses": Materials(cfg.courses_dir).courses()}
 
+    from .memory import memory_for
+
+    def memory():
+        return memory_for(cfg, brain(), LearnerModel.shared(cfg.learner_path), Materials(cfg.courses_dir))
+
+    @app.get("/api/memory")
+    def memory_graph(course: str | None = None, session: str | None = None, q: str | None = None, types: str | None = None):
+        g = memory().export(course or None, session or None, q or None, types.split(",") if types else None)
+        return {**g, "stats": brain().stats(), "courses": Materials(cfg.courses_dir).courses()}
+
+    @app.get("/api/memory/node/{nid:path}")
+    def memory_node(nid: str):
+        d = memory().detail(nid)
+        if not d:
+            raise HTTPException(404)
+        if d["type"] == "fact":
+            d["fact"] = brain().node_detail(d["brain_id"])
+        return d
+
     @app.get("/api/brain/node/{nid}")
     def brain_node(nid: str):
         d = brain().node_detail(nid)

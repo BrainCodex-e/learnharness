@@ -29,6 +29,12 @@ def t_init(args, ctx: ToolContext) -> ToolResult:
         return ToolResult(f"Plan rejected: {e}. Fix and call plan_init again.", is_error=True, summary="plan invalid")
     first = s.plan is None
     s.plan = plan
+    # The map's edges between concepts are durable knowledge about the subject: keep them in memory.
+    concept_of = {n["id"]: n["concept"] for n in plan["nodes"] if n.get("concept")}
+    for a, b in plan["edges"]:
+        if a in concept_of and b in concept_of:
+            ctx.brain.link_concepts(concept_of[a], concept_of[b], s.course)
+    ctx.brain.save()
     if s.phase == "probe":
         s.phase = "teach"  # drawing the map means measuring is done
     _sync_course(ctx)
@@ -55,7 +61,7 @@ def t_focus(args, ctx: ToolContext) -> ToolResult:
         return ToolResult(str(e), is_error=True, summary="unknown node")
     # Answers on a node with a concept also update the learner model.
     if args.get("outcome") and n["concept"] and s.course:
-        ctx.learner.record(s.course, n["concept"], args["outcome"], f"plan node {n['id']}: {args.get('evidence', '')}")
+        ctx.learner.record(s.course, n["concept"], args["outcome"], f"plan node {n['id']}: {args.get('evidence', '')}", session=s.id)
     _sync_course(ctx)
     done = " The goal is reached: congratulate briefly, have them state it in their own words, then offer practice or wrap-up." if s.plan.get("completed") else ""
     p = progress(s.plan)

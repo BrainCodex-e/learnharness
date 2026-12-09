@@ -47,6 +47,7 @@ class LearnerModel:
 
     def save(self) -> None:
         with self.lock:
+            self.version = getattr(self, "version", 0) + 1
             write_json(self.path, self.data)
 
     def mastery_map(self, slug: str | None = None) -> dict[str, str]:
@@ -75,13 +76,16 @@ class LearnerModel:
         confidence: int | None = None,
         misconception: str | None = None,
         now: float | None = None,
+        session: str | None = None,
     ) -> dict:
         if outcome not in OUTCOMES:
             raise ValueError(f"outcome must be one of {OUTCOMES}")
         with self.lock:
-            return self._record(slug, concept, outcome, evidence, confidence, misconception, now)
+            c = self._record(slug, concept, outcome, evidence, confidence, misconception, now, session)
+            self.version = getattr(self, "version", 0) + 1
+            return c
 
-    def _record(self, slug, concept, outcome, evidence, confidence, misconception, now):
+    def _record(self, slug, concept, outcome, evidence, confidence, misconception, now, session=None):
         now = now or time.time()
         key = slugify(concept)
         c = self.course(slug)["concepts"].setdefault(
@@ -115,6 +119,8 @@ class LearnerModel:
         entry = {"t": datetime.fromtimestamp(now).strftime("%Y-%m-%d %H:%M"), "outcome": outcome, "note": evidence[:240]}
         if confidence:
             entry["confidence"] = confidence
+        if session:
+            entry["s"] = session
         c["evidence"] = (c["evidence"] + [entry])[-12:]
         if misconception and misconception not in c["misconceptions"]:
             c["misconceptions"] = (c["misconceptions"] + [misconception])[-6:]
@@ -203,6 +209,7 @@ def t_record(args, ctx: ToolContext) -> ToolResult:
             args.get("evidence", ""),
             args.get("confidence"),
             args.get("misconception"),
+            session=ctx.session.id,
         )
     except ValueError as e:
         return ToolResult(str(e), is_error=True)

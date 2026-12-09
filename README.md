@@ -93,26 +93,33 @@ After the probe, the tutor plans (it's told to think hard here) and draws the pl
 
 The planning rules live in `uniharness/prompts/base.md` ("The plan"), and the model is in `plan.py`.
 
-## The brain
+## Memory: one graph (graph RAG)
 
-```
-global brain ── every proposition from every course (one node per idea, tagged with all its courses)
-  ├─ course     nodes tagged with that course: its local knowledge
-  └─ session    nodes created/reinforced in one lesson: "Learned this session" in the sidebar
-```
+Everything UniHarness remembers is **one graph**, which it calls the brain:
 
-**What's stored:** propositions (atomic, self-contained, objective statements: definitions, facts, results, methods, intuitions, examples, pitfalls) and reasoning chains (premises ⇒ conclusion, with a one-line why). It stores *knowledge*, not grades. How well **you** hold each idea is in the learner model, linked by concept name, and that's what colours the graph (solid / learning / shaky / untested).
+| Node | What it is | Stored in |
+|---|---|---|
+| ● **fact** | a self-contained statement learned in a lesson, a lecture file or a web source | `brain/graph.json` |
+| ■ **concept** | an idea you're learning, with your mastery per course and when it's due for review | `learner.json` |
+| ▲ **mistake** | a specific misconception that was caught (especially confidently wrong answers) | `learner.json` |
+| ◆ **lesson** | a past session: title, date, summary, what it taught and practised | `sessions/` |
+| ▪ **source** | the lecture file or web page facts came from | facts' sources |
+| ★ **deadline** | an exam or quiz, linked to the concepts its topics name | `learner.json` |
+| ⬡ **course** | course hubs | `courses/` |
 
-**How it fills up:**
-- *Live:* when a teaching step lands, the tutor calls `brain_add`, linking the new idea to what it came from.
-- *Ongoing:* once enough new teaching piles up in a session (and at `/done`), a background extractor reads what was taught and adds what the live writes missed. Duplicates merge automatically.
-- *Imports:* 🧠 → pick a course → **Import course files** reads lecture PDFs/notes into the graph.
+They're linked by typed edges: *because* (reasoning chains between facts), *about* (fact → concept), *mistake* (misconception → concept), *needed for* (concept → concept, **learned from your plan maps**), *taught* / *practised* (lesson → fact / concept), *from* (fact → source), *tests* (deadline → concept), and course links.
 
-**How it's used:** every message, the most relevant propositions *plus their reasoning chains* are retrieved into the tutor's context (lexical BM25 + fuzzy trigram search, then one hop along the graph). The probe uses it to skip what you know, the teacher uses it to bridge from what you know, `/practice` and `/grill` use it to pick topics and mix courses.
+**Retrieval is graph RAG.** On every message, a lexical search (BM25 + fuzzy trigrams) finds matching nodes of *any* type. Activation then spreads three steps along the weighted links, normalised so course hubs don't flood everything. The best nodes of each type go to the tutor as a structured brief:
 
-**Browsing it:** 🧠 (Ctrl+B) opens the graph. Filter by course, this session, or search. Click a node to see why it holds, what it leads to, where you met it (jump back to that lesson), and buttons for *Teach me this*, *Grill me*, *Why is this true?*
+> *Facts already in your memory* (with their reasoning) · *your state on these concepts* (and what they build on) · *misconceptions caught before* · *past lessons on this* · *sources to cite* · *related deadlines*
 
-Stored as plain JSON in `data/brain/graph.json`. The extractor model is `UNIHARNESS_BRAIN_MODEL` (default `claude-sonnet-5-5`).
+So asking about the distribution of X+Y in Probability also brings back the convolution facts you learned in Signals (via a "needed for" link), the misconception you had last week, the lesson where you did flip-and-slide, the lecture page to cite, and the midterm that tests it.
+
+**How it fills up:** the tutor writes facts as steps land (`brain_add`); a background extractor reads what was taught (in long sessions and at `/done`); course files and web pages can be imported; the learner model, lessons, plans and deadlines join automatically.
+
+**Browsing:** 🧠 (Ctrl+B) opens the memory graph. Toggle layers (facts, concepts, mistakes, lessons, sources, deadlines, courses), filter by course or session, search, and click any node. Concepts show your mastery per course and their mistakes and prerequisites; lessons can be reopened or turned into a recap quiz; mistakes have *Check if I still think this*.
+
+The files stay the source of truth; `memory.py` joins them into the graph and caches it until something changes. The extractor model is `UNIHARNESS_BRAIN_MODEL`, or pick a separate agent for background brain work in 🤖.
 
 ## Your own modes
 
@@ -191,6 +198,7 @@ your message
 | `tools/python_exec.py` | Sandboxed-ish Python runner; plots go to both you and the model |
 | `tools/materials.py` | Courses, PDF text extraction, BM25 search (no vector DB needed) |
 | `plan.py`, `tools/plan_tools.py` | The plan map: validation (one goal, no cycles, nothing off-path), statuses, carry-over |
+| `memory.py` | One graph of all memory: typed nodes/edges from every store, graph-RAG retrieval, export for the UI |
 | `brain.py` | Knowledge graph: storage, dedupe/merge, graph-RAG retrieval, LLM extraction, imports |
 | `tools/brain_tools.py` | `brain_search`, `brain_add`, `brain_node`, `brain_import`, `begin_probe`, `probe_done` |
 | `search.py` | BM25 + trigram similarity used by materials and the brain |

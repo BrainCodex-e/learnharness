@@ -182,6 +182,12 @@ body.brain #scroll, body.brain .composer{display:none}
 .bbar input{flex:1;min-width:140px}
 #bsvg{flex:1;width:100%;min-height:0;cursor:grab;background:radial-gradient(circle at 1px 1px, var(--line) 1px, transparent 0) 0 0/22px 22px}
 #bsvg text{font-size:11px;fill:var(--ink);pointer-events:none;paint-order:stroke;stroke:var(--bg);stroke-width:3px}
+.blegend span{white-space:nowrap}
+.blayers{display:flex;flex-wrap:wrap;gap:6px;padding:8px 14px;border-bottom:1px solid var(--line);font-size:13px}
+.blayers label{display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border:1px solid var(--line);border-radius:99px;cursor:pointer;background:var(--panel);user-select:none}
+.blayers label.on{background:var(--accent-soft);border-color:var(--accent)}
+.blayers input{display:none}
+.blayers .n{color:var(--faint);font-size:11.5px}
 .blegend{position:absolute;left:14px;bottom:12px;font-size:12px;color:var(--muted);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px 10px;display:flex;gap:12px}
 .bempty{position:absolute;inset:60px 20px auto;text-align:center;color:var(--muted)}
 .bdetail{border-left:1px solid var(--line);background:var(--panel);overflow-y:auto;padding:16px}
@@ -283,21 +289,6 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-
     <div class="mainwrap">
     <div class="chatcol">
     <div id="scroll"><div class="thread" id="thread"></div></div>
-    <div id="brainView">
-      <div class="bwrap">
-        <div class="bbar">
-          <select id="bScope"></select>
-          <input id="bQuery" placeholder="Search your brain… (e.g. stability, enzyme, contract)">
-          <button class="btn" id="bImport" title="Read this course's files into the brain">⤓ Import course files</button>
-          <span class="muted" id="bJob"></span>
-          <button class="btn" id="bClose">← Back to chat</button>
-        </div>
-        <svg id="bsvg"></svg>
-        <div class="bempty" id="bEmpty" hidden></div>
-        <div class="blegend"><span><b style="color:var(--good)">●</b> solid</span><span><b style="color:var(--accent)">●</b> learning</span><span><b style="color:var(--warn)">●</b> shaky</span><span><b style="color:var(--faint)">●</b> not yet tested</span><span>◎ shared across courses</span><span>→ leads to</span></div>
-      </div>
-      <div class="bdetail" id="bDetail"><div class="muted">Click a node to see why it holds, what it leads to, and where you learned it.<br><br><span id="bStats"></span></div></div>
-    </div>
     <div class="composer">
       <div class="cbox">
         <div class="menu" id="menu"></div>
@@ -312,6 +303,22 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-
     </div>
     </div>
     <aside id="planPanel"></aside>
+    </div>
+    <div id="brainView">
+      <div class="bwrap">
+        <div class="bbar">
+          <select id="bScope"></select>
+          <input id="bQuery" placeholder="Search your memory… (e.g. stability, enzyme, contract)">
+          <button class="btn" id="bImport" title="Read this course's files into the brain">⤓ Import course files</button>
+          <span class="muted" id="bJob"></span>
+          <button class="btn" id="bClose">← Back to chat</button>
+        </div>
+        <div class="blayers" id="bLayers"></div>
+        <svg id="bsvg"></svg>
+        <div class="bempty" id="bEmpty" hidden></div>
+        <div class="blegend"><span><b style="color:var(--good)">●</b> solid</span><span><b style="color:var(--accent)">●</b> learning</span><span><b style="color:var(--warn)">●</b> shaky</span><span><b style="color:var(--faint)">●</b> untested</span><span>● fact · ■ concept · ▲ mistake · ◆ lesson · ▪ source · ★ deadline · ⬡ course</span><span>◎ in 2+ courses</span></div>
+      </div>
+      <div class="bdetail" id="bDetail"><div class="muted">Click a node to see why it holds, what it leads to, and where you learned it.<br><br><span id="bStats"></span></div></div>
     </div>
   </main>
 </div>
@@ -493,7 +500,7 @@ function applyState(st){
   const lk = st.session_knowledge || [];
   $("#learnedSec").hidden = !lk.length;
   $("#learnedList").innerHTML = lk.slice().reverse().map(n => `<li data-id="${n.id}">${renderMd(n.statement).replace(/^<p>|<\/p>\s*$/g, "")}</li>`).join("");
-  document.querySelectorAll("#learnedList li").forEach(li => li.onclick = () => openBrain({ session:true, focus:li.dataset.id }));
+  document.querySelectorAll("#learnedList li").forEach(li => li.onclick = () => openBrain({ session:true, focus:"fact:" + li.dataset.id }));
   $("#cost").textContent = st.cost_usd ? `$${st.cost_usd.toFixed(2)}` : "";
   // course select
   const sel = $("#courseSel"); sel.innerHTML = "";
@@ -720,31 +727,38 @@ $("#profileSave").onclick = async () => {
   if (r.ok) $("#profileDlg").close(); else $("#profileMsg").textContent = "YAML error: " + ((await r.json()).error || "").split("\n")[0];
 };
 
-/* ---------------- brain view ---------------- */
-const B = { sim:null, data:null, focus:null };
+/* ---------------- memory view (the brain: one graph of all memory) ---------------- */
+const B = { sim:null, data:null, focus:null, layers:new Set(["fact","concept","misconception","session","source","exam"]) };
+const LAYERS = [["fact","Facts"],["concept","Concepts"],["misconception","Mistakes"],["session","Lessons"],["source","Sources"],["exam","Deadlines"],["course","Courses"]];
 const MCOL = { solid:"var(--good)", learning:"var(--accent)", shaky:"var(--warn)" };
+const RANK = { shaky:0, learning:1, solid:2 };
+function bestStatus(pc){ let b = null; for (const v of Object.values(pc || {})) if (v.status && (b === null || RANK[v.status] > RANK[b])) b = v.status; return b; }
 function openBrain(opts = {}){
   document.body.classList.add("brain");
   const sel = $("#bScope"); const st = state.st || {};
   sel.innerHTML = "";
-  sel.add(new Option("All courses (whole brain)", "all"));
+  sel.add(new Option("All courses (whole memory)", "all"));
   for (const c of st.courses || []) sel.add(new Option("Course: " + c.name, "c:" + c.slug));
   sel.add(new Option("This session", "session"));
   sel.value = opts.session ? "session" : (st.course ? "c:" + st.course : "all");
-  B.focus = opts.focus || null;
+  B.focus = opts.focus ? (opts.focus.includes(":") ? opts.focus : "fact:" + opts.focus) : null;
   loadBrain();
 }
 function closeBrain(){ document.body.classList.remove("brain"); if (B.sim) B.sim.stop(); }
+function renderLayers(counts){
+  $("#bLayers").innerHTML = LAYERS.map(([t, l]) => `<label class="${B.layers.has(t) ? "on" : ""}"><input type="checkbox" data-t="${t}" ${B.layers.has(t) ? "checked" : ""}>${l} <span class="n">${counts[t] || 0}</span></label>`).join("");
+  $("#bLayers").querySelectorAll("input").forEach(i => i.onchange = () => { i.checked ? B.layers.add(i.dataset.t) : B.layers.delete(i.dataset.t); loadBrain(); });
+}
 async function loadBrain(){
   const v = $("#bScope").value, q = $("#bQuery").value.trim();
-  const params = new URLSearchParams();
+  const params = new URLSearchParams({ types:[...B.layers].join(",") });
   if (v.startsWith("c:")) params.set("course", v.slice(2));
   if (v === "session") params.set("session", state.sid);
   if (q) params.set("q", q);
-  const d = await (await fetch("/api/brain?" + params)).json();
-  B.data = d;
-  const s = d.stats;
-  $("#bStats").innerHTML = `🧠 ${s.nodes} propositions · ${s.chains} reasoning chains · ${s.cross_course} shared across courses`;
+  const d = await (await fetch("/api/memory?" + params)).json();
+  B.data = d; renderLayers(d.counts);
+  const c = d.counts;
+  $("#bStats").innerHTML = `🧠 ${c.fact} facts · ${c.concept} concepts · ${c.misconception} mistakes caught · ${c.session} lessons · ${c.source} sources<br>${d.stats.chains} reasoning chains · ${d.stats.cross_course} facts shared across courses`;
   $("#bImport").hidden = !v.startsWith("c:");
   drawBrain(d);
   if (B.focus) showNode(B.focus);
@@ -755,43 +769,63 @@ function drawBrain(d){
   if (!d.nodes.length){
     empty.hidden = false;
     empty.innerHTML = $("#bQuery").value ? "Nothing matches that search." :
-      "Nothing here yet.<br><br>The brain fills up as you learn: every idea that lands in a lesson is stored here, linked to what it follows from.<br>You can also <b>import course files</b> to seed it.";
+      "Nothing here yet.<br><br>Your memory fills up as you learn: facts that land in lessons, how well you hold each concept, mistakes caught, lessons, and sources, all linked in one graph.<br>You can also <b>import course files</b> to seed it.";
     return;
   }
   empty.hidden = true;
   const el = $("#bsvg"), W = el.clientWidth, H = el.clientHeight;
-  const nodes = d.nodes.map(n => ({ ...n }));
-  const byId = new Map(nodes.map(n => [n.id, n]));
-  const links = [];
-  for (const c of d.chains) for (const p of c.premises) if (byId.has(p) && byId.has(c.conclusion)) links.push({ source:p, target:c.conclusion, why:c.why });
+  const nodes = d.nodes.map(n => ({ ...n })), byId = new Map(nodes.map(n => [n.id, n]));
+  // a fact's colour = best mastery of the concepts it's about
+  const conceptStatus = {}; nodes.filter(n => n.type === "concept").forEach(n => conceptStatus[n.id] = bestStatus(n.per_course));
+  const links = d.edges.filter(e => byId.has(e.from) && byId.has(e.to)).map(e => ({ source:e.from, target:e.to, kind:e.kind }));
+  links.filter(l => l.kind === "about").forEach(l => { const f = byId.get(l.source), cs = conceptStatus[l.target];
+    if (f && cs && (!f.mastery || RANK[cs] > RANK[f.mastery])) f.mastery = cs; });
+  nodes.forEach(n => { if (n.type === "concept") n.mastery = conceptStatus[n.id]; });
   const deg = new Map(); links.forEach(l => { deg.set(l.source, (deg.get(l.source)||0)+1); deg.set(l.target, (deg.get(l.target)||0)+1); });
-  nodes.forEach(n => n.r = 6 + Math.min(10, 2.2 * Math.sqrt(deg.get(n.id) || 0)));
+  const R = { fact:6, concept:10, misconception:8, session:9, source:6, exam:9, course:14 };
+  nodes.forEach(n => n.r = (R[n.type] || 6) + Math.min(8, 1.6 * Math.sqrt(deg.get(n.id) || 0)));
   const g = svg.append("g");
-  svg.append("defs").append("marker").attr("id","arr").attr("viewBox","0 -4 8 8").attr("refX",8).attr("refY",0)
-     .attr("markerWidth",7).attr("markerHeight",7).attr("orient","auto").append("path").attr("d","M0,-4L8,0L0,4").attr("fill","var(--faint)");
-  svg.call(d3.zoom().scaleExtent([0.2, 4]).on("zoom", e => g.attr("transform", e.transform)));
-  const link = g.append("g").selectAll("line").data(links).join("line").attr("stroke","var(--faint)").attr("stroke-opacity",.55).attr("stroke-width",1.2).attr("marker-end","url(#arr)");
+  const defs = svg.append("defs");
+  [["arr","var(--faint)"],["arrA","var(--accent)"],["arrB","var(--bad)"]].forEach(([id, c]) => defs.append("marker").attr("id",id).attr("viewBox","0 -4 8 8").attr("refX",8).attr("refY",0)
+     .attr("markerWidth",7).attr("markerHeight",7).attr("orient","auto").append("path").attr("d","M0,-4L8,0L0,4").attr("fill",c));
+  svg.call(d3.zoom().scaleExtent([0.15, 4]).on("zoom", e => g.attr("transform", e.transform)));
+  const LS = { because:["var(--faint)",1.4,null,"url(#arr)"], needed_for:["var(--accent)",1.6,null,"url(#arrA)"], mistake:["var(--bad)",1.3,null,"url(#arrB)"],
+               about:["var(--faint)",1,"2 3",null], taught:["#8b5cf6",1,"3 3",null], practised:["#8b5cf6",1,"3 3",null], from:["var(--faint)",1,"1 3",null],
+               tests:["var(--warn)",1,"4 3",null], covers:["var(--line)",.8,null,null], for:["var(--line)",.8,null,null], in:["var(--line)",.8,null,null] };
+  const link = g.append("g").selectAll("line").data(links).join("line")
+    .attr("stroke", l => (LS[l.kind] || LS.about)[0]).attr("stroke-width", l => (LS[l.kind] || LS.about)[1])
+    .attr("stroke-dasharray", l => (LS[l.kind] || LS.about)[2]).attr("marker-end", l => (LS[l.kind] || LS.about)[3]).attr("stroke-opacity", .6);
   const node = g.append("g").selectAll("g").data(nodes).join("g").style("cursor","pointer")
     .call(d3.drag().on("start",(e,n)=>{ if(!e.active) B.sim.alphaTarget(.3).restart(); n.fx=n.x; n.fy=n.y; })
                    .on("drag",(e,n)=>{ n.fx=e.x; n.fy=e.y; })
                    .on("end",(e,n)=>{ if(!e.active) B.sim.alphaTarget(0); n.fx=null; n.fy=null; }))
     .on("click", (e, n) => showNode(n.id));
-  node.filter(n => n.courses.length > 1).append("circle").attr("r", n => n.r + 4).attr("fill","none").attr("stroke","var(--ink)").attr("stroke-opacity",.35).attr("stroke-width",1.2);
-  node.append("circle").attr("r", n => n.r).attr("fill", n => MCOL[n.mastery] || "var(--faint)").attr("fill-opacity", n => n.mastery ? .9 : .45)
-      .attr("stroke","var(--panel)").attr("stroke-width",1.5);
-  const short = t => t.length > 46 ? t.slice(0, 44) + "…" : t;
-  const label = node.append("text").attr("x", n => n.r + 5).attr("y", 4).text(n => short(n.statement.replace(/\$/g, "")))
-      .style("display", n => (nodes.length < 40 || (deg.get(n.id)||0) >= 3) ? null : "none");
-  node.append("title").text(n => n.statement);
+  const fillOf = n => n.type === "misconception" ? "var(--bad)" : n.type === "session" ? "#8b5cf6" : n.type === "source" ? "#64748b"
+    : n.type === "exam" ? "var(--warn)" : n.type === "course" ? "var(--panel)" : (MCOL[n.mastery] || "var(--faint)");
+  node.each(function(n){
+    const s = d3.select(this), r = n.r, f = fillOf(n), op = (n.type === "fact" || n.type === "concept") && !n.mastery ? .45 : .9;
+    if (n.type === "fact" && (n.courses || []).length > 1) s.append("circle").attr("r", r + 4).attr("fill","none").attr("stroke","var(--ink)").attr("stroke-opacity",.35);
+    if (n.type === "concept") s.append("rect").attr("x",-r).attr("y",-r).attr("width",2*r).attr("height",2*r).attr("rx",4).attr("fill",f).attr("fill-opacity",op).attr("stroke","var(--panel)").attr("stroke-width",1.5);
+    else if (n.type === "misconception") s.append("path").attr("d",`M0,${-r} L${r},${r*.8} L${-r},${r*.8} Z`).attr("fill",f).attr("fill-opacity",.85);
+    else if (n.type === "session") s.append("path").attr("d",`M0,${-r} L${r},0 L0,${r} L${-r},0 Z`).attr("fill",f).attr("fill-opacity",.85);
+    else if (n.type === "source") s.append("rect").attr("x",-r*.8).attr("y",-r).attr("width",1.6*r).attr("height",2*r).attr("rx",2).attr("fill",f).attr("fill-opacity",.75);
+    else if (n.type === "exam") s.append("path").attr("d", d3.symbol(d3.symbolStar, r*r*2.2)()).attr("fill",f);
+    else if (n.type === "course") s.append("path").attr("d", d3.symbol(d3.symbolCircle, r*r*3)()).attr("fill",f).attr("stroke","var(--ink)").attr("stroke-width",2);
+    else s.append("circle").attr("r", r).attr("fill",f).attr("fill-opacity",op).attr("stroke","var(--panel)").attr("stroke-width",1.5);
+  });
+  const shows = n => n.type !== "fact" || nodes.length < 45 || (deg.get(n.id)||0) >= 3;
+  node.append("text").attr("x", n => n.r + 5).attr("y", 4).text(n => { const t = n.label.replace(/\$/g, ""); return t.length > 46 ? t.slice(0, 44) + "…" : t; })
+      .style("display", n => shows(n) ? null : "none").style("font-weight", n => n.type === "concept" || n.type === "course" ? 600 : null);
+  node.append("title").text(n => `${n.type}: ${n.text || n.label}`);
   node.on("mouseenter", function(){ d3.select(this).select("text").style("display", null); })
-      .on("mouseleave", function(e, n){ if (!(nodes.length < 40 || (deg.get(n.id)||0) >= 3) && n.id !== B.focus) d3.select(this).select("text").style("display","none"); });
+      .on("mouseleave", function(e, n){ if (!shows(n) && n.id !== B.focus) d3.select(this).select("text").style("display","none"); });
   B.nodeSel = node;
   if (B.sim) B.sim.stop();
   B.sim = d3.forceSimulation(nodes)
-    .force("link", d3.forceLink(links).id(n => n.id).distance(95).strength(.5))
-    .force("charge", d3.forceManyBody().strength(-320))
+    .force("link", d3.forceLink(links).id(n => n.id).distance(l => ({ about:60, covers:120, in:110, for:110 }[l.kind] || 85)).strength(l => ["covers","in","for"].includes(l.kind) ? .15 : .5))
+    .force("charge", d3.forceManyBody().strength(n => n.type === "course" ? -600 : -260))
     .force("center", d3.forceCenter(W/2, H/2))
-    .force("collide", d3.forceCollide(n => n.r + 14))
+    .force("collide", d3.forceCollide(n => n.r + 12))
     .force("x", d3.forceX(W/2).strength(.04)).force("y", d3.forceY(H/2).strength(.04))
     .on("tick", () => {
       link.attr("x1", l => l.source.x).attr("y1", l => l.source.y)
@@ -800,38 +834,67 @@ function drawBrain(d){
       node.attr("transform", n => `translate(${n.x},${n.y})`);
     });
 }
+const LINK_NAMES = { "because→":"Leads to", "←because":"Because of", "about→":"About", "←about":"Facts about it", "←mistake":"Mistakes caught",
+  "mistake→":"About concept", "needed_for→":"Needed for", "←needed_for":"Builds on", "taught→":"Taught", "←taught":"Taught in lesson",
+  "practised→":"Practised", "←practised":"Practised in lesson", "from→":"From source", "←from":"Facts from it", "tests→":"Tests", "←tests":"On deadline",
+  "←covers":"Course", "covers→":"Covers", "in→":"Course", "←in":"Lessons", "for→":"Course", "←for":"Deadlines" };
+const TICON = { fact:"●", concept:"■", misconception:"▲", session:"◆", source:"▪", exam:"★", course:"⬡" };
 async function showNode(id){
   B.focus = id;
-  if (B.nodeSel) B.nodeSel.select("circle:last-of-type").attr("stroke", n => n.id === id ? "var(--ink)" : "var(--panel)").attr("stroke-width", n => n.id === id ? 3 : 1.5);
-  const r = await fetch(`/api/brain/node/${id}`); if (!r.ok) return;
-  const n = await r.json(); const md = t => renderMd(t);
+  if (B.nodeSel) B.nodeSel.selectAll("circle,rect,path").attr("stroke", n => n.id === id ? "var(--ink)" : (n.type === "course" ? "var(--ink)" : "var(--panel)")).attr("stroke-width", n => n.id === id ? 3 : (n.type === "course" ? 2 : 1.5));
+  const r = await fetch(`/api/memory/node/${encodeURIComponent(id)}`); if (!r.ok) return;
+  const n = await r.json(), md = t => renderMd(t);
   const courseName = slug => (((state.st||{}).courses||[]).find(c => c.slug === slug) || {name:slug}).name;
-  const srcs = n.sources.map(s => s.type === "session" ? `<a class="tag" data-sess="${s.ref}" style="cursor:pointer">lesson · ${esc(s.t||"")}</a>`
-                                  : s.type === "file" ? `<span class="tag">📄 ${esc(s.ref)}</span>`
-                                  : s.type === "web" && /^https?:\/\//.test(s.ref || "") ? `<a class="tag" href="${esc(s.ref)}" target="_blank" rel="noopener noreferrer">🌐 ${esc(s.title || new URL(s.ref).hostname)}</a>`
-                                  : `<span class="tag">${esc(s.type)}</span>`).join("");
-  $("#bDetail").innerHTML = `
-    <span class="tag">${esc(n.kind)}</span>${n.courses.map(c => `<span class="tag">📚 ${esc(courseName(c))}</span>`).join("")}
-    <div class="stmt md">${md(n.statement)}</div>
-    ${n.concepts.length ? `<div>${n.concepts.map(c => `<span class="tag">#${esc(c)}</span>`).join("")}</div>` : ""}
-    ${n.because.length ? `<h5>Why it holds</h5>` + n.because.map(b => b.premises.map(p => `<span class="lnk md" data-id="${p.id}">${md(p.statement)}</span>`).join("") + (b.why ? `<div class="why">⇒ ${esc(b.why)}</div>` : "")).join("") : ""}
-    ${n.leads_to.length ? `<h5>Leads to</h5>` + n.leads_to.map(l => `<span class="lnk md" data-id="${l.id}">${md(l.statement)}</span>` + (l.why ? `<div class="why">${esc(l.why)}</div>` : "")).join("") : ""}
-    <h5>Where you met it</h5><div>${srcs}</div>
-    <h5>Do something with it</h5>
-    <div style="display:flex;gap:6px;flex-wrap:wrap">
-      <button class="btn" data-act="teach">📖 Teach me this</button><button class="btn" data-act="grill">🔥 Grill me</button>
-      <button class="btn" data-act="why">❓ Why is this true?</button><button class="btn" data-act="del" title="Remove from brain">🗑</button>
-    </div>`;
+  let head = `<span class="tag">${TICON[n.type]} ${n.type === "misconception" ? "mistake caught" : n.type === "session" ? "lesson" : n.type === "exam" ? "deadline" : n.type}</span>`;
+  let body = "", acts = [];
+  const plain = (n.text || n.label);
+  if (n.type === "fact"){
+    const f = n.fact;
+    head += (f.courses||[]).map(c => `<span class="tag">📚 ${esc(courseName(c))}</span>`).join("");
+    body += `<div class="stmt md">${md(f.statement)}</div>${f.concepts.length ? `<div>${f.concepts.map(c => `<span class="tag">#${esc(c)}</span>`).join("")}</div>` : ""}`;
+    if (f.because.length) body += `<h5>Why it holds</h5>` + f.because.map(b => b.premises.map(p => `<span class="lnk md" data-id="fact:${p.id}">${md(p.statement)}</span>`).join("") + (b.why ? `<div class="why">⇒ ${esc(b.why)}</div>` : "")).join("");
+    if (f.leads_to.length) body += `<h5>Leads to</h5>` + f.leads_to.map(l => `<span class="lnk md" data-id="fact:${l.id}">${md(l.statement)}</span>` + (l.why ? `<div class="why">${esc(l.why)}</div>` : "")).join("");
+    const srcs = f.sources.map(s => s.type === "session" ? `<a class="tag" data-sess="${s.ref}" style="cursor:pointer">lesson · ${esc(s.t||"")}</a>`
+      : s.type === "file" ? `<span class="tag">📄 ${esc(s.ref)}</span>`
+      : s.type === "web" && /^https?:\/\//.test(s.ref || "") ? `<a class="tag" href="${esc(s.ref)}" target="_blank" rel="noopener noreferrer">🌐 ${esc(s.title || new URL(s.ref).hostname)}</a>` : `<span class="tag">${esc(s.type)}</span>`).join("");
+    body += `<h5>Where you met it</h5><div>${srcs}</div>`;
+    acts = [["teach","📖 Teach me this"],["grill","🔥 Grill me"],["why","❓ Why is this true?"],["del","🗑"]];
+  } else {
+    body += `<div class="stmt md">${md(n.type === "session" ? n.label : plain)}</div>`;
+    if (n.type === "concept"){
+      const pc = n.per_course || {};
+      body += Object.keys(pc).length ? `<h5>How well you hold it</h5>` + Object.entries(pc).map(([c, v]) => `<div><span class="tag">📚 ${esc(courseName(c))}</span> <b style="color:${MCOL[v.status] || "inherit"}">${esc(v.status || "?")}</b> <span class="muted">mastery ${v.mastery ?? "–"}${v.last ? " · last " + esc(v.last) : ""}</span></div>`).join("") : `<div class="muted">Not tested yet</div>`;
+      acts = [["teach","📖 Teach me this"],["grill","🔥 Grill me"],["practice","🏋️ Practice"]];
+    } else if (n.type === "misconception"){
+      body += `<div class="muted">About: ${esc(n.concept || "")} · ${esc(courseName(n.course || ""))}</div>`;
+      acts = [["checkmis","🔎 Check if I still think this"]];
+    } else if (n.type === "session"){
+      body += `<div class="muted">${esc(n.date || "")}${n.course ? " · " + esc(courseName(n.course)) : ""}</div>` + (n.summary ? `<p>${esc(n.summary)}</p>` : "") + (n.next_steps ? `<p class="muted">Next: ${esc(n.next_steps)}</p>` : "");
+      acts = [["open","↩ Open this lesson"],["recap","⚡ Quick recap quiz"]];
+    } else if (n.type === "source"){
+      body += n.kind === "web" ? `<a class="tag" href="${esc(n.ref)}" target="_blank" rel="noopener noreferrer">🌐 open page</a>` : `<span class="tag">📄 ${esc(n.ref)}</span>`;
+      acts = [["teachsrc","📖 Teach me what's in it"]];
+    } else if (n.type === "exam"){
+      body += `<p>${esc(n.topics || "")}</p>`; acts = [["exam","📅 Plan for this"]];
+    }
+  }
+  for (const [k, list] of Object.entries(n.links || {})){
+    if (n.type === "fact" && ["because→","←because","from→","←taught"].includes(k)) continue;  // already shown above
+    body += `<h5>${esc(LINK_NAMES[k] || k)}</h5>` + list.map(x => `<span class="lnk" data-id="${esc(x.id)}">${TICON[x.type] || ""} ${md(x.label).replace(/^<p>|<\/p>\s*$/g, "")}</span>`).join("");
+  }
+  $("#bDetail").innerHTML = head + body + (acts.length ? `<h5>Do something with it</h5><div style="display:flex;gap:6px;flex-wrap:wrap">${acts.map(([a, l]) => `<button class="btn" data-act="${a}">${l}</button>`).join("")}</div>` : "");
   $("#bDetail").querySelectorAll(".lnk").forEach(a => a.onclick = () => showNode(a.dataset.id));
   $("#bDetail").querySelectorAll("[data-sess]").forEach(a => a.onclick = () => { closeBrain(); openSession(a.dataset.sess); });
-  const plain = n.statement;
   $("#bDetail").querySelectorAll("[data-act]").forEach(b => b.onclick = async () => {
     const a = b.dataset.act;
-    if (a === "del"){ if (confirm("Remove this from your brain?")){ await fetch(`/api/brain/node/${id}`, { method:"DELETE" }); B.focus = null; loadBrain(); } return; }
+    if (a === "del"){ if (confirm("Remove this fact from your memory?")){ await fetch(`/api/brain/node/${n.brain_id}`, { method:"DELETE" }); B.focus = null; loadBrain(); } return; }
+    if (a === "open"){ closeBrain(); openSession(id.slice(8)); return; }
     closeBrain();
-    if (a === "teach") setInput(`/teach ${plain}`);
-    if (a === "grill") setInput(`/grill ${plain}`);
-    if (a === "why") setInput(`Why is this true? "${plain}" (brain node ${id})`);
+    const L = n.label;
+    ({ teach:() => setInput(`/teach ${plain}`), grill:() => setInput(`/grill ${n.type === "concept" ? L : plain}`), practice:() => send(`/practice ${L}`),
+       why:() => setInput(`Why is this true? "${plain}" (memory node ${id})`), checkmis:() => send(`Last time I had this misconception: "${plain}". Check with one or two questions whether I still think that.`),
+       recap:() => send(`Give me a quick 3-question recap quiz on the lesson "${L}" (memory node ${id}).`), teachsrc:() => setInput(`/teach the key ideas from ${n.ref}`),
+       exam:() => send(`/exam ${L}: ${n.topics || ""}`) })[a]?.();
   });
 }
 let bqT = 0;

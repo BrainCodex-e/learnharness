@@ -20,6 +20,7 @@ from datetime import datetime
 from typing import Any, Iterator
 
 from .brain import Brain, extract_session, uncovered_session_text
+from .memory import memory_for
 from .plan import describe as describe_plan
 from .plan import progress as plan_progress
 from .config import Config
@@ -53,6 +54,7 @@ class Agent:
         self.learner = LearnerModel.shared(cfg.learner_path)
         self.brain = Brain.shared(cfg.brain_path)
         self.materials = Materials(cfg.courses_dir)
+        self.memory = memory_for(cfg, self.brain, self.learner, self.materials)
         self.tools: dict[str, Tool] = {t.name: t for t in all_tools()}
 
     # ------------------------------------------------------------------ prompt
@@ -94,12 +96,12 @@ class Agent:
         cur_title = next((n["title"] for n in (s.plan or {}).get("nodes", []) if n["id"] == cur), "")
         query = " ".join(filter(None, [self._last_user_text(), (s.plan or {}).get("goal", ""), cur_title, (s.assessment or {}).get("goal", "")]))
         if query.strip():
-            ctx = self.brain.context_for(query, s.course, self.learner.mastery_map())
+            ctx = self.memory.context_for(query, s.course)
             if ctx:
                 dyn.append(
-                    "# Brain: relevant knowledge the learner has met before (all courses)\n"
-                    "Build on these: reuse them as anchors, link new ideas to them with brain_add chains, and point out "
-                    "cross-course connections. 'learner:' shows how well they hold it.\n" + ctx
+                    "# Memory: what's relevant to this, retrieved from their memory graph (all courses)\n"
+                    "Use it: build on facts they hold, aim checks at shaky concepts and old misconceptions, refer back to past "
+                    "lessons naturally (\"last time we…\"), bridge to other courses, and cite the sources.\n\n" + ctx
                 )
         st = self.brain.stats()
         if st["nodes"]:
