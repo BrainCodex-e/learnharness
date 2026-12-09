@@ -35,6 +35,8 @@ DEFAULT_SETTINGS = {
     "brain_model": "",
     "openai_compatible": {"preset": "ollama", "base_url": "http://localhost:11434/v1", "api_key_env": "", "model": "qwen3:14b"},
     "custom": {"command": "", "label": "Custom agent"},
+    # Web research: harness tools for every agent + each agent's own web search where it has one.
+    "web": {"enabled": True, "provider": "auto", "native": True},
 }
 
 LEGACY = {"subscription": "claude-code", "api": "anthropic-api"}
@@ -53,7 +55,7 @@ def load_settings(cfg) -> dict:
         except yaml.YAMLError:
             s = {}
     merged = {**DEFAULT_SETTINGS, **s}
-    for k in ("openai_compatible", "custom"):
+    for k in ("openai_compatible", "custom", "web"):
         merged[k] = {**DEFAULT_SETTINGS[k], **(s.get(k) or {})}
     # Environment variables win (handy for scripts): UNIHARNESS_AGENT / legacy UNIHARNESS_BACKEND / UNIHARNESS_MODEL
     env_agent = os.environ.get("UNIHARNESS_AGENT") or os.environ.get("UNIHARNESS_BACKEND")
@@ -87,12 +89,16 @@ def make_backend(cfg, s: dict | None = None, kind: str | None = None, model: str
         from .subscription import SubscriptionBackend
 
         brain_model = s.get("brain_model") or "sonnet"
-        return SubscriptionBackend(model, brain_model, os.environ.get("UNIHARNESS_CLAUDE_CLI"))
+        w = s.get("web") or {}
+        return SubscriptionBackend(model, brain_model, os.environ.get("UNIHARNESS_CLAUDE_CLI"),
+                                   native_web=bool(w.get("enabled", True) and w.get("native", True)))
     if kind in ("codex", "gemini", "custom"):
         from .cli_agents import CLIAgentBackend
 
         c = s.get("custom") or {}
-        return CLIAgentBackend(kind, model, command=c.get("command") if kind == "custom" else None)
+        w = s.get("web") or {}
+        return CLIAgentBackend(kind, model, command=c.get("command") if kind == "custom" else None,
+                               native_web=bool(w.get("enabled", True) and w.get("native", True)))
     if kind == "openai-compatible":
         from .openai_compat import OpenAICompatLLM
 

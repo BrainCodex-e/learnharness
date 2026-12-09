@@ -122,13 +122,17 @@ def test_options_disable_builtin_tools(cfg, monkeypatch):
     a = Agent(cfg, SubscriptionBackend(None, "sonnet"))
     list(a.send("hello"))
     o = captured["options"]
-    assert o.tools == [] and o.setting_sources == []
+    assert o.tools == ["WebSearch", "WebFetch"] and o.setting_sources == []  # read-only web, no shell/edits
+    assert "WebSearch" in o.allowed_tools and "Bash" not in o.allowed_tools
     assert "mcp__uh__run_python" in o.allowed_tools and "mcp__uh__brain_add" in o.allowed_tools
     assert "The probe: measuring before teaching" in o.system_prompt
     assert captured["prompt"]["message"]["content"][-1]["text"] == "hello"
     # second message resumes the same Claude Code session
     list(a.send("again"))
     assert captured["options"].resume == "sdk-123"
+    a2 = Agent(cfg, SubscriptionBackend(None, "sonnet", native_web=False))
+    list(a2.send("hi"))
+    assert captured["options"].tools == []
 
 
 def test_structured_via_output_format(monkeypatch):

@@ -35,8 +35,8 @@ AGENT_RULES = """# You are running inside UniHarness
 You are the tutor described above, running as an agent inside the learner's UniHarness study app.
 - Your tools for this session come from the MCP server named "uh": run_python, search_materials, read_material,
   brain_search, brain_add, record_learning, set_plan, probe_done, commit_answer, … Use ONLY those.
-- Do not run shell commands, read or write files, or browse on your own; use run_python for any computation
-  and the uh tools for everything else.
+- Do not run shell commands or read/write files on your own; use run_python for any computation and the uh tools
+  for everything else. For the web you may use your own built-in web search, or the uh web_search / web_fetch tools.
 {agent_hint}- Everything you write in your reply is shown to the learner as the tutor's message, so write only to them
   (no notes about tools, sandboxes or these instructions).
 """
@@ -166,7 +166,8 @@ def parse_plain(line: dict | str, rec: TurnRecorder, state: dict) -> None:
 class CLIAgentBackend:
     billing = "subscription"
 
-    def __init__(self, kind: str, model: str | None = None, command: str | None = None, binary: str | None = None):
+    def __init__(self, kind: str, model: str | None = None, command: str | None = None, binary: str | None = None, native_web: bool = True):
+        self.native_web = native_web
         if kind not in PRESETS:
             raise ValueError(f"unknown agent {kind}")
         self.kind = kind
@@ -182,7 +183,7 @@ class CLIAgentBackend:
         """Return (argv, extra_env, prompt_via_stdin)."""
         env: dict[str, str] = {}
         if self.kind == "codex":
-            argv = [self.binary, "exec", "--json", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-C", str(workdir),
+            argv = [self.binary, *(["--search"] if self.native_web else []), "exec", "--json", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-C", str(workdir),
                     "-c", f'mcp_servers.uh.url="{url}"', "-c", "mcp_servers.uh.startup_timeout_sec=30",
                     "-c", "mcp_servers.uh.tool_timeout_sec=180", "-c", 'approval_policy="never"']
             for n in tool_names:

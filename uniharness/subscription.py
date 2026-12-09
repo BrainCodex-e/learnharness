@@ -58,7 +58,8 @@ class SubscriptionBackend:
 
     billing = "subscription"
 
-    def __init__(self, model: str | None = None, brain_model: str | None = None, cli_path: str | None = None):
+    def __init__(self, model: str | None = None, brain_model: str | None = None, cli_path: str | None = None, native_web: bool = True):
+        self.native_web = native_web  # Claude Code's own WebSearch/WebFetch (read-only) on top of ours
         self.model = model or "default"
         self._model_arg = model
         self.brain_model = brain_model
@@ -90,10 +91,12 @@ class SubscriptionBackend:
         ]
         server = sdk.create_sdk_mcp_server(SERVER, tools=tools)
         system = "\n\n".join(b["text"] for b in agent.system_prompt())
+        native = ["WebSearch", "WebFetch"] if self.native_web else []
         options = self._base_options(
+            tools=native,  # only read-only web tools from Claude Code itself; no shell, no file edits
             system_prompt=system,
             mcp_servers={SERVER: server},
-            allowed_tools=[mcp_name(t.name) for t in agent.tools.values()],
+            allowed_tools=[mcp_name(t.name) for t in agent.tools.values()] + native,
             model=self._model_arg,
             max_turns=agent.cfg.max_steps,
             resume=agent.session.sdk_session_id,

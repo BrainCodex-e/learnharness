@@ -261,6 +261,9 @@ class Brain:
             ms = {mastery.get(slugify(c)): c for c in n["concepts"] if mastery.get(slugify(c))}
             if ms:
                 tags.append("learner: " + ", ".join(f"{c} {m}" for m, c in ms.items()))
+            web = next((x for x in n["sources"] if x.get("type") == "web" and x.get("ref")), None)
+            if web:
+                tags.append(f"source: {web['ref']}")
             lines.append(f"[{nid}] ({n['kind']}) {n['statement']}" + (f"  · {' · '.join(tags)}" if tags else ""))
         for cid in chain_ids:
             c = self.chains[cid]

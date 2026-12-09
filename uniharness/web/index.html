@@ -300,6 +300,12 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-
     <div class="muted" style="font-size:12.5px">Placeholders: <code>{mcp_url}</code> (UniHarness tools over MCP/HTTP), <code>{prompt_file}</code>, <code>{system_file}</code>, <code>{workdir}</code>, <code>{model}</code>. Without <code>{prompt_file}</code> the prompt is sent on stdin. Whatever it prints is the tutor's reply.</div>
   </div>
   <div class="agentsub">
+    <h5>Web research</h5>
+    <div class="frow"><label>Web research</label><select id="agWeb"><option value="on">On: tutor can search & read the web</option><option value="off">Off: course materials and brain only</option></select></div>
+    <div class="frow"><label>Search with</label><select id="agWebProv"><option value="auto">Automatic (Tavily/Brave key if set, else DuckDuckGo)</option><option value="duckduckgo">DuckDuckGo (no key)</option><option value="brave">Brave Search (BRAVE_API_KEY)</option><option value="tavily">Tavily (TAVILY_API_KEY)</option></select></div>
+    <div class="frow"><label>Agent's own search</label><select id="agWebNative"><option value="on">Also use it (Claude Code, Codex, Gemini)</option><option value="off">Don't use it</option></select></div>
+  </div>
+  <div class="agentsub">
     <h5>Background brain work</h5>
     <div class="frow"><label>Extract knowledge with</label><select id="agBrain"></select></div>
   </div>
@@ -368,7 +374,7 @@ function aiBubble(){
   const d = document.createElement("div"); d.className = "msg ai";
   $("#thread").appendChild(d); return d;
 }
-const QUIET = new Set(["record_learning","update_plan","set_plan","park_tangent","unpark","set_course","clear_misconception","reset_focus_timer","add_convention","set_exam","brain_add","begin_probe","brain_search","brain_node"]);
+const QUIET = new Set(["web_search","record_learning","update_plan","set_plan","park_tangent","unpark","set_course","clear_misconception","reset_focus_timer","add_convention","set_exam","brain_add","begin_probe","brain_search","brain_node"]);
 function cardEl(md){ const c = document.createElement("div"); c.className = "card md"; c.innerHTML = renderMd(md); return c; }
 function quietTag(p){
   const t = document.createElement("span");
@@ -503,11 +509,11 @@ async function loadHistory(){
   document.querySelectorAll("#hist li").forEach(li => li.onclick = () => openSession(li.dataset.id));
 }
 async function loadSkills(){
-  const ORDER = ["teach-me","practice","grill-me","verify","quick","unstuck","explain-lecture","exam-plan","feynman","intuition","cheatsheet"];
+  const ORDER = ["teach-me","practice","grill-me","verify","quick","unstuck","research","explain-lecture","exam-plan","feynman","intuition","cheatsheet"];
   state.skills = (await (await fetch("/api/skills")).json()).sort((a, b) => {
     const ia = ORDER.indexOf(a.name), ib = ORDER.indexOf(b.name);
     return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.name.localeCompare(b.name); });
-  const icons = {"teach-me":"📖","grill-me":"🔥","practice":"🏋️","verify":"✅","explain-lecture":"🎓","exam-plan":"📅","quick":"⚡","feynman":"🗣️","unstuck":"🪜","cheatsheet":"📝","intuition":"💡"};
+  const icons = {"research":"🌐","teach-me":"📖","grill-me":"🔥","practice":"🏋️","verify":"✅","explain-lecture":"🎓","exam-plan":"📅","quick":"⚡","feynman":"🗣️","unstuck":"🪜","cheatsheet":"📝","intuition":"💡"};
   $("#modes").innerHTML = state.skills.map(s =>
     `<button class="mode" data-name="${s.name}" data-cmd="${s.command}" title="${esc(s.description)}">${icons[s.name] || "✨"} ${esc(s.name.replace(/-/g," "))}<small>/${s.command}</small></button>`).join("");
   document.querySelectorAll(".mode").forEach(b => b.onclick = () => {
@@ -757,7 +763,9 @@ async function showNode(id){
   const n = await r.json(); const md = t => renderMd(t);
   const courseName = slug => (((state.st||{}).courses||[]).find(c => c.slug === slug) || {name:slug}).name;
   const srcs = n.sources.map(s => s.type === "session" ? `<a class="tag" data-sess="${s.ref}" style="cursor:pointer">lesson · ${esc(s.t||"")}</a>`
-                                  : s.type === "file" ? `<span class="tag">📄 ${esc(s.ref)}</span>` : `<span class="tag">${esc(s.type)}</span>`).join("");
+                                  : s.type === "file" ? `<span class="tag">📄 ${esc(s.ref)}</span>`
+                                  : s.type === "web" && /^https?:\/\//.test(s.ref || "") ? `<a class="tag" href="${esc(s.ref)}" target="_blank" rel="noopener noreferrer">🌐 ${esc(s.title || new URL(s.ref).hostname)}</a>`
+                                  : `<span class="tag">${esc(s.type)}</span>`).join("");
   $("#bDetail").innerHTML = `
     <span class="tag">${esc(n.kind)}</span>${n.courses.map(c => `<span class="tag">📚 ${esc(courseName(c))}</span>`).join("")}
     <div class="stmt md">${md(n.statement)}</div>
@@ -822,6 +830,8 @@ async function openAgents(){
   $("#agCmd").value = (s.custom || {}).command || "";
   $("#agBrain").innerHTML = `<option value="same">the same agent</option>` + AG.info.agents.map(a => `<option value="${a.key}">${esc(a.label)}</option>`).join("");
   $("#agBrain").value = s.brain_agent || "same";
+  const w = s.web || {};
+  $("#agWeb").value = w.enabled === false ? "off" : "on"; $("#agWebProv").value = w.provider || "auto"; $("#agWebNative").value = w.native === false ? "off" : "on";
   $("#agentMsg").textContent = ""; agentFields(); $("#agentDlg").showModal();
 }
 function agentFields(){
@@ -838,7 +848,8 @@ $("#agentCancel").onclick = () => $("#agentDlg").close();
 $("#agentSave").onclick = async () => {
   const body = { agent: AG.sel, model: $("#agModel").value.trim(), brain_agent: $("#agBrain").value,
     openai_compatible: { preset: $("#agPreset").value, base_url: $("#agBase").value.trim(), api_key_env: $("#agKeyEnv").value.trim(), model: $("#agOModel").value.trim() },
-    custom: { command: $("#agCmd").value.trim(), label: "Custom agent" } };
+    custom: { command: $("#agCmd").value.trim(), label: "Custom agent" },
+    web: { enabled: $("#agWeb").value === "on", provider: $("#agWebProv").value, native: $("#agWebNative").value === "on" } };
   $("#agentMsg").textContent = "Switching…";
   const r = await fetch("/api/agents", { method:"PUT", headers:{ "Content-Type":"application/json" }, body: JSON.stringify(body) });
   const d = await r.json();

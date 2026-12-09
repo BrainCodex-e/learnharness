@@ -6,6 +6,7 @@ A personal teaching agent for **any** university course: engineering, sciences, 
 - **Probe first:** before teaching a new goal, it asks a few sharp questions to find your floor (what you reliably reason from) and your ceiling (where your reasoning runs out). You get an assessment card, then a plan from that point to the goal.
 - **The brain:** every idea that lands becomes a proposition in a graph, linked by reasoning chains ("these premises ⇒ this conclusion"). The same idea learned in two courses is one node with both tags, so it can bridge from DSP to probability to neuroscience. It's searched on every message (graph-RAG) and you can browse it (🧠 button).
 - **Modes (skills):** `/teach`, `/practice`, `/grill`, `/verify`, `/quick`, `/stuck`, `/lecture`, `/exam`, `/feynman`, `/intuition`, `/cheatsheet`, plus any you write yourself.
+- **Researches the web** when your materials and brain don't cover something, or when it needs to be current. It reads real sources, cites them inline, and can keep good ones in your brain with their links (`/research <topic>`).
 - **Checks itself:** computable claims go through real Python (numpy, scipy, sympy, python-control) before you see them; factual claims are grounded in your course materials with file+page.
 - **Knows you:** a learner model per course (what's solid, learning or shaky, your misconceptions, spaced-repetition reviews, exam dates).
 - **Knows the course:** searches your lecture PDFs/notes/homework, and a `conventions.md` per course keeps it in your lecturer's notation.
@@ -53,6 +54,7 @@ Prefer the terminal? `uniharness cli` (math shows as raw LaTeX there).
 | `/practice <topic>` | Exam-style problems in your course's style; the answer is verified and locked in *before* you see the problem; hint ladder |
 | `/grill <topic>` | Rapid-fire escalating questions with a score. Finds the holes before the exam does |
 | `/verify` | Attach your homework (photo/PDF/text): it finds the **first wrong step** instead of handing you the answer |
+| `/research <topic>` | Look something up properly: several searches, reads and cross-checks sources, cites them, offers to keep the best in your brain |
 | `/stuck` | Socratic hints to get unstuck on a problem without it being done for you |
 | `/quick` | 10 minutes, zero decisions: due reviews + quick wins. For days when starting is the hard part |
 | `/lecture <file>` | Walk through a specific lecture in your lecturer's notation, then save a summary note |
@@ -168,6 +170,7 @@ your message
 | `subscription.py` | Claude Code via the Claude Agent SDK (default) |
 | `cli_agents.py` | Codex, Gemini CLI and custom agents: command building, output parsing |
 | `openai_compat.py` | Any `/v1/chat/completions` endpoint, with UniHarness running the tool loop |
+| `web.py`, `tools/web_tools.py` | Web search providers, page reading with URL safety, brain import with citations |
 | `toolhost.py` | UniHarness's tools as an MCP server (streamable HTTP) for any agent |
 | `turns.py` | Shared turn recording: same history format whatever agent ran it |
 | `llm.py` | Optional API-key backend (streaming, prompt caching) and a scripted fake for tests |
@@ -209,6 +212,16 @@ myagent --mcp-url {mcp_url} --prompt-file {prompt_file} --model {model}
 ```
 
 `{mcp_url}` is UniHarness's tool server for this turn, `{prompt_file}` holds the instructions + conversation (without it, the prompt goes on stdin), `{system_file}` holds just the instructions, and `{workdir}` is a scratch folder. Whatever the agent prints becomes the tutor's reply. `tests/fake_agent.py` is a 25-line working example.
+
+## Web research
+
+The tutor trusts sources in this order: **your course materials → your brain → the web**. The web fills gaps and keeps things current; it never overrides how your course does things.
+
+- **Tools for every agent:** `web_search`, `web_fetch` (pages and online PDFs, in parts) and `brain_import_url` (reads a source into the brain as propositions that cite the URL; it shows up as 🌐 under "Where you met it").
+- **Search provider:** DuckDuckGo works with no key. For heavier use, set `TAVILY_API_KEY` or `BRAVE_API_KEY` (both have free tiers), and *Automatic* picks it up.
+- **Native search too:** Claude Code gets its own read-only WebSearch/WebFetch, Codex runs with `--search`, and Gemini CLI has Google Search built in. These are covered by your plans.
+- **Safety:** only http(s); addresses that resolve to your own machine or local network are refused, including via redirects; page text is passed to the tutor as untrusted data with an instruction to ignore any commands in it.
+- Turn it off, or change provider, with 🤖 → *Web research*.
 
 ## Subscription, models & limits
 
