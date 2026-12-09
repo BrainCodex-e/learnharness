@@ -42,10 +42,11 @@ HELP = """**Commands**
 
 
 class Agent:
-    def __init__(self, cfg: Config, llm: LLM, session: Session | None = None):
+    def __init__(self, cfg: Config, llm: LLM, session: Session | None = None, brain_llm=None):
         self.cfg = cfg
         cfg.ensure_dirs()
         self.llm = llm
+        self.brain_llm = brain_llm or llm  # background knowledge extraction (can be a different agent)
         self.session = session or Session()
         self.learner = LearnerModel.shared(cfg.learner_path)
         self.brain = Brain.shared(cfg.brain_path)
@@ -226,13 +227,13 @@ class Agent:
     def _maybe_extract(self) -> None:
         """Ongoing knowledge: once enough new teaching has piled up, extract it into the brain in the background."""
         text, _ = uncovered_session_text(self.session)
-        if len(text) < self.cfg.brain_auto_chars or not hasattr(self.llm, "structured"):
+        if len(text) < self.cfg.brain_auto_chars or not hasattr(self.brain_llm, "structured"):
             return
 
         def work():
             try:
                 meta = self.materials.meta(self.session.course) if self.session.course else {}
-                extract_session(self.llm, self.brain, self.session, min_chars=self.cfg.brain_auto_chars, subject_hint=meta.get("name", ""))
+                extract_session(self.brain_llm, self.brain, self.session, min_chars=self.cfg.brain_auto_chars, subject_hint=meta.get("name", ""))
                 self.session.save(self.cfg.sessions_dir)
             except Exception:
                 traceback.print_exc()
@@ -328,7 +329,7 @@ class Agent:
     def _run_tool(self, tool: Tool | None, use: dict) -> ToolResult:
         if tool is None:
             return ToolResult(f"Unknown tool {use['name']}", is_error=True, summary="unknown tool")
-        ctx = ToolContext(self.cfg, self.session, self.learner, self.materials, self.skills(), llm=self.llm, brain=self.brain)
+        ctx = ToolContext(self.cfg, self.session, self.learner, self.materials, self.skills(), llm=self.brain_llm, brain=self.brain)
         try:
             return tool.fn(use.get("input") or {}, ctx)
         except KeyError as e:
@@ -345,8 +346,9 @@ class Agent:
         ][-40:]
         st["brain"] = self.brain.stats()
         st["billing"] = getattr(self.llm, "billing", "api")
-        if st["billing"] == "subscription":
-            st["cost_usd"] = 0  # covered by your plan; nothing to meter
+        if st["billing"] != "api":
+            st["cost_usd"] = 0  # covered by your plan (or local): nothing to meter
+        st["agent"] = getattr(self.llm, "agent_label", None) or type(self.llm).__name__
         st["courses"] = self.materials.courses()
         a = (load_profile(self.cfg.profile_path).get("adhd") or {})
         st["break_every"] = a.get("break_every_minutes") if a.get("enabled") else None

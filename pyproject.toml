@@ -10,6 +10,8 @@ requires-python = ">=3.10"
 dependencies = [
   "anthropic>=0.40",
   "claude-agent-sdk>=0.2",
+  "httpx",
+  "starlette",
   "fastapi>=0.110",
   "uvicorn>=0.29",
   "python-multipart>=0.0.9",
@@ -35,3 +37,5 @@ packages = ["uniharness", "uniharness.tools"]
 
 [tool.setuptools.package-data]
 uniharness = ["skills/*.md", "prompts/*.md", "web/*.html", "web/vendor/*", "web/vendor/fonts/*"]
+[tool.pytest.ini_options]
+pythonpath = ["tests"]

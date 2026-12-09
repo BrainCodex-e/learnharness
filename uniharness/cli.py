@@ -10,13 +10,13 @@ from .agent import Agent
 from .session import Session
 
 
-def run_cli(cfg, llm) -> None:
+def run_cli(cfg, llm, brain_llm=None) -> None:
     console = Console()
     sessions = Session.list(cfg.sessions_dir, limit=1)
-    agent = Agent(cfg, llm)
+    agent = Agent(cfg, llm, brain_llm=brain_llm)
     if sessions and not sessions[0]["ended"]:
         if console.input(f"Resume “{sessions[0]['title']}”? [Y/n] ").strip().lower() != "n":
-            agent = Agent(cfg, llm, Session.load(cfg.sessions_dir, sessions[0]["id"]))
+            agent = Agent(cfg, llm, Session.load(cfg.sessions_dir, sessions[0]["id"]), brain_llm)
     console.print(Panel("UniHarness · type /help for commands · Ctrl-D to quit", style="cyan"))
     while True:
         try:

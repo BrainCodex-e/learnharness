@@ -8,7 +8,7 @@ import mimetypes
 import threading
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -23,7 +23,8 @@ MAX_UPLOAD = 30 * 1024 * 1024
 IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
 
 
-def create_app(cfg: Config, make_llm) -> FastAPI:
+def create_app(cfg: Config, make_llm, make_brain=None, managed: bool = False) -> FastAPI:
+    """make_llm/make_brain build the backends; managed=True lets the UI switch agents (settings.yaml)."""
     cfg.ensure_dirs()
     load_profile(cfg.profile_path)  # writes the default profile on first run
     app = FastAPI(title="UniHarness")
@@ -35,7 +36,12 @@ def create_app(cfg: Config, make_llm) -> FastAPI:
     def llm():
         if "llm" not in llm_holder:
             llm_holder["llm"] = make_llm()
+            llm_holder["brain"] = (make_brain() if make_brain else None) or llm_holder["llm"]
         return llm_holder["llm"]
+
+    def brain_llm():
+        llm()
+        return llm_holder["brain"]
 
     def get_agent(sid: str) -> Agent:
         if sid not in agents:
@@ -43,7 +49,7 @@ def create_app(cfg: Config, make_llm) -> FastAPI:
                 sess = Session.load(cfg.sessions_dir, sid)
             except FileNotFoundError:
                 raise HTTPException(404, "session not found")
-            agents[sid] = Agent(cfg, llm(), sess)
+            agents[sid] = Agent(cfg, llm(), sess, brain_llm())
             locks[sid] = threading.Lock()
         return agents[sid]
 
@@ -62,7 +68,7 @@ def create_app(cfg: Config, make_llm) -> FastAPI:
     @app.post("/api/sessions")
     def new_session(course: str | None = Form(None)):
         try:
-            a = Agent(cfg, llm())
+            a = Agent(cfg, llm(), brain_llm=brain_llm())
         except Exception as e:
             raise HTTPException(500, f"Could not start the model client: {e}")
         if course and a.materials.exists(course):
@@ -193,13 +199,45 @@ def create_app(cfg: Config, make_llm) -> FastAPI:
         if not files:
             return {"job": None, "files": []}
         jid = jobs.start(f"Import {course}", len(files))
-        model = llm()
+        model = brain_llm()
         threading.Thread(target=import_files, args=(model, brain(), mats, course, files, jobs, jid), daemon=True).start()
         return {"job": jid, "files": files}
 
     @app.get("/api/brain/jobs")
     def brain_jobs():
         return jobs.list()
+
+    # ------------------------------------------------------------------ agents
+    from . import backends as B
+    from .openai_compat import ENDPOINT_PRESETS
+
+    @app.get("/api/agents")
+    def get_agents():
+        s = B.load_settings(cfg)
+        return {
+            "settings": s,
+            "agents": [B.agent_status(cfg, k, s) for k in B.AGENTS],
+            "endpoint_presets": ENDPOINT_PRESETS,
+            "managed": managed,
+        }
+
+    @app.put("/api/agents")
+    async def put_agents(request: Request):
+        if not managed:
+            raise HTTPException(400, "agent switching is disabled in this mode")
+        body = await request.json()
+        s = {**B.load_settings(cfg), **body}
+        try:
+            new_llm = B.make_backend(cfg, s)
+            new_brain = B.make_brain_backend(cfg, s) or new_llm
+        except Exception as e:
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+        B.save_settings(cfg, s)
+        new_llm.agent_label = B.AGENTS[s["agent"]]["label"]
+        llm_holder["llm"], llm_holder["brain"] = new_llm, new_brain
+        for a in agents.values():  # open sessions switch on their next message
+            a.llm, a.brain_llm = new_llm, new_brain
+        return {"ok": True}
 
     @app.get("/api/skills")
     def skills():

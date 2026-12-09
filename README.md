@@ -2,6 +2,7 @@
 
 A personal teaching agent for **any** university course: engineering, sciences, medicine, law, humanities, languages. It first **measures what you already know**, then teaches from exactly there, and stores everything you learn in a **brain**: a knowledge graph shared across all your courses.
 
+- **Harness any agent:** the tutor can run on **Claude Code** (your Claude plan, the default), **Codex** (your ChatGPT plan), **Gemini CLI** (your Google account), **any MCP-capable command-line agent**, **any OpenAI-compatible endpoint** (local models via Ollama / LM Studio, or OpenRouter, OpenAI, Gemini API…), or an Anthropic API key. Switch with the 🤖 button, even mid-course: the brain, learner model, skills and tools stay the same.
 - **Probe first:** before teaching a new goal, it asks a few sharp questions to find your floor (what you reliably reason from) and your ceiling (where your reasoning runs out). You get an assessment card, then a plan from that point to the goal.
 - **The brain:** every idea that lands becomes a proposition in a graph, linked by reasoning chains ("these premises ⇒ this conclusion"). The same idea learned in two courses is one node with both tags, so it can bridge from DSP to probability to neuroscience. It's searched on every message (graph-RAG) and you can browse it (🧠 button).
 - **Modes (skills):** `/teach`, `/practice`, `/grill`, `/verify`, `/quick`, `/stuck`, `/lecture`, `/exam`, `/feynman`, `/intuition`, `/cheatsheet`, plus any you write yourself.
@@ -163,7 +164,12 @@ your message
 | File | Role |
 |---|---|
 | `agent.py` | The loop, the system prompt, slash commands, context trimming |
-| `subscription.py` | Default backend: Claude Agent SDK + Claude Code on your subscription; UniHarness tools as an in-process MCP server |
+| `backends.py` | Agent registry, settings (`data/settings.yaml`), status checks |
+| `subscription.py` | Claude Code via the Claude Agent SDK (default) |
+| `cli_agents.py` | Codex, Gemini CLI and custom agents: command building, output parsing |
+| `openai_compat.py` | Any `/v1/chat/completions` endpoint, with UniHarness running the tool loop |
+| `toolhost.py` | UniHarness's tools as an MCP server (streamable HTTP) for any agent |
+| `turns.py` | Shared turn recording: same history format whatever agent ran it |
 | `llm.py` | Optional API-key backend (streaming, prompt caching) and a scripted fake for tests |
 | `tools/python_exec.py` | Sandboxed-ish Python runner; plots go to both you and the model |
 | `tools/materials.py` | Courses, PDF text extraction, BM25 search (no vector DB needed) |
@@ -179,9 +185,34 @@ your message
 
 To add a tool: write a function `(args, ctx) -> ToolResult`, wrap it in a `Tool(...)` with a JSON schema, and add it to a `TOOLS` list.
 
+## Choosing the agent
+
+Click **🤖** in the top bar (or edit `data/settings.yaml`, or run `uniharness agents` to see what's installed and signed in).
+
+| Agent | Runs on | One-time setup |
+|---|---|---|
+| **Claude Code** (default) | your Claude plan | `claude` → `/login` (bundled with the app) |
+| **Codex** | your ChatGPT plan | `npm i -g @openai/codex`, then `codex login` |
+| **Gemini CLI** | your Google account | `npm i -g @google/gemini-cli`, then run `gemini` once and sign in |
+| **Custom agent** | whatever it uses | give a command template (see below) |
+| **OpenAI-compatible endpoint** | local model, or that service's API key | pick a preset: Ollama, LM Studio, OpenRouter, OpenAI, Gemini API, or any `/v1` URL |
+| **Anthropic API key** | pay as you go | `ANTHROPIC_API_KEY` |
+
+**How every agent gets the same tutor.** UniHarness serves its own tools (Python checks, your materials, the brain, the learner model, plan, probe…) as an **MCP server inside the app**. Each turn, the agent gets the teaching instructions, the conversation so far, and a private link to those tools, which are auto-approved for that turn only. The agent's *own* shell/file tools stay locked down: Codex runs with a read-only sandbox, and Gemini only trusts the UniHarness server. Because the history is kept by UniHarness rather than by the agent, you can switch agents between messages and the lesson continues.
+
+**Background brain work** (extracting knowledge into the graph) can use a different agent, e.g. teach with Claude Code but extract with a local Ollama model to save your plan's limits.
+
+**Custom agents.** Anything that can connect to an MCP server over HTTP works. Give a command with placeholders:
+
+```
+myagent --mcp-url {mcp_url} --prompt-file {prompt_file} --model {model}
+```
+
+`{mcp_url}` is UniHarness's tool server for this turn, `{prompt_file}` holds the instructions + conversation (without it, the prompt goes on stdin), `{system_file}` holds just the instructions, and `{workdir}` is a scratch folder. Whatever the agent prints becomes the tutor's reply. `tests/fake_agent.py` is a 25-line working example.
+
 ## Subscription, models & limits
 
-By default UniHarness runs through the **Claude Agent SDK**, which drives the Claude Code CLI bundled with it, signed in with your Claude account. Usage counts against your **plan's usage limits** (the same pool as Claude Code), not a separate bill. If you hit your limit, the app tells you; it resets on your plan's normal schedule.
+The rest of this section is about the default agent, Claude Code. By default UniHarness runs through the **Claude Agent SDK**, which drives the Claude Code CLI bundled with it, signed in with your Claude account. Usage counts against your **plan's usage limits** (the same pool as Claude Code), not a separate bill. If you hit your limit, the app tells you; it resets on your plan's normal schedule.
 
 - Claude Code's own tools (shell, file editing, web) are **switched off** for the tutor: it only gets UniHarness's tools (Python checks, your materials, the brain, the learner model).
 - Each conversation continues one Claude Code session, so long lessons keep their context.
@@ -198,4 +229,4 @@ Other settings (environment variables): `UNIHARNESS_MAX_STEPS`, `UNIHARNESS_PY_T
 
 - `run_python` executes model-written code **on your computer** (separate process, timeout, working folder inside `data/sessions/`). It's not a security sandbox; it's meant for math. Don't point the app at materials you don't trust.
 - The server listens on `127.0.0.1` only. Don't expose it to a network.
-- Tests: `pip install -e .[dev] && pytest`. They replay scripted model and SDK messages, so no login or key is needed.
+- Tests: `pip install -e .[dev] && pytest`. No login or key needed: they use scripted models, and if Codex / Gemini CLI are installed they also run the **real** CLIs against fake model servers to check the tools are actually called.

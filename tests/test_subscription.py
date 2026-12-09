@@ -8,7 +8,8 @@ import pytest
 from uniharness.agent import Agent
 from uniharness.config import Config
 from uniharness.llm import FakeLLM
-from uniharness.subscription import SubscriptionBackend, TurnRecorder, explain_error, to_mcp_content
+from uniharness.subscription import SubscriptionBackend
+from uniharness.turns import TurnRecorder, explain_error, to_mcp_content
 
 
 @pytest.fixture
@@ -66,7 +67,9 @@ def test_turn_recorder_full_tool_cycle(cfg):
     assert starts[1]["secret"] and starts[1]["input"] is None
     # history is in Anthropic format, so transcript + context trimming keep working
     roles = [m["role"] for m in a.session.messages]
-    assert roles == ["user", "assistant", "user", "assistant"]
+    # announced call -> result; the unannounced (CLI-style) call gets its own tool_use turn
+    assert roles == ["user", "assistant", "user", "assistant", "user", "assistant"]
+    assert a.session.messages[3]["content"][0]["name"] == "commit_answer"
     assert a.session.messages[2]["content"][0]["tool_use_id"] == "tu1"
     assert a.session.sdk_session_id == "sdk-123"
     assert a.session.usage["input_tokens"] == 100

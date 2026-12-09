@@ -23,177 +23,18 @@ import threading
 import traceback
 from typing import TYPE_CHECKING, Any, Iterator
 
-from .llm import Usage
 
 if TYPE_CHECKING:
     from .agent import Agent
 
-SERVER = "uh"  # MCP server name -> tools appear to the model as mcp__uh__<name>
+from .llm import Usage
+from .turns import SERVER, TurnRecorder, explain_error, plain_name, to_mcp_content  # noqa: F401
+
 _DONE = object()
 
 
 def mcp_name(name: str) -> str:
     return f"mcp__{SERVER}__{name}"
-
-
-def plain_name(name: str) -> str:
-    p = f"mcp__{SERVER}__"
-    return name[len(p) :] if name.startswith(p) else name
-
-
-def to_mcp_content(content: Any) -> list[dict]:
-    """ToolResult.content (str or Anthropic blocks) -> MCP content items."""
-    if isinstance(content, str):
-        return [{"type": "text", "text": content}]
-    out = []
-    for b in content:
-        if b.get("type") == "text":
-            out.append({"type": "text", "text": b["text"]})
-        elif b.get("type") == "image":
-            src = b["source"]
-            out.append({"type": "image", "data": src["data"], "mimeType": src["media_type"]})
-    return out or [{"type": "text", "text": ""}]
-
-
-class TurnRecorder:
-    """Turns SDK messages into UI events and Anthropic-format history for the session transcript."""
-
-    def __init__(self, agent: "Agent", events: "queue.Queue"):
-        self.agent = agent
-        self.session = agent.session
-        self.events = events
-        self.pending_uses: list[dict] = []  # tool_use blocks announced but not yet executed
-        self.pending_results: list[dict] = []  # tool_result blocks waiting to be recorded
-        self.last_msg_id: str | None = None
-        self.streamed_text = False
-        self.errored = False  # an error was already shown for this turn
-
-    def emit(self, ev: dict) -> None:
-        self.events.put(ev)
-
-    def _flush_results(self) -> None:
-        if self.pending_results:
-            self.session.messages.append({"role": "user", "content": self.pending_results})
-            self.pending_results = []
-
-    # --- SDK message handling ---------------------------------------------
-    def handle(self, msg: Any) -> None:
-        import claude_agent_sdk as sdk
-
-        if isinstance(msg, sdk.StreamEvent):
-            if msg.parent_tool_use_id:
-                return
-            ev = msg.event or {}
-            if ev.get("type") == "content_block_delta" and ev.get("delta", {}).get("type") == "text_delta":
-                self.streamed_text = True
-                self.emit({"type": "text", "text": ev["delta"]["text"]})
-        elif isinstance(msg, sdk.AssistantMessage):
-            if msg.parent_tool_use_id or msg.error:
-                return  # sub-agent chatter, or an API error the ResultMessage will report
-            blocks = []
-            for b in msg.content:
-                if isinstance(b, sdk.TextBlock):
-                    blocks.append({"type": "text", "text": b.text})
-                    if not self.streamed_text:  # no partial events arrived: show the whole block
-                        self.emit({"type": "text", "text": b.text})
-                elif isinstance(b, sdk.ToolUseBlock):
-                    use = {"type": "tool_use", "id": b.id, "name": plain_name(b.name), "input": b.input or {}}
-                    blocks.append(use)
-                    self.pending_uses.append(use)
-            if not blocks:
-                return
-            same = msg.message_id and msg.message_id == self.last_msg_id
-            if same and self.session.messages and self.session.messages[-1]["role"] == "assistant":
-                self.session.messages[-1]["content"] += blocks
-            else:
-                self._flush_results()
-                self.session.messages.append({"role": "assistant", "content": blocks})
-            self.last_msg_id = msg.message_id
-            self.streamed_text = False
-        elif isinstance(msg, sdk.ResultMessage):
-            self._flush_results()
-            if msg.session_id:
-                self.session.sdk_session_id = msg.session_id
-            u = msg.usage or {}
-            self.session.add_usage(
-                Usage(
-                    u.get("input_tokens", 0) or 0,
-                    u.get("output_tokens", 0) or 0,
-                    u.get("cache_read_input_tokens", 0) or 0,
-                    u.get("cache_creation_input_tokens", 0) or 0,
-                )
-            )
-            if msg.subtype == "error_max_turns":
-                self.emit({"type": "text", "text": "\n\n*(I hit my step limit for one message. Say “continue” to keep going.)*"})
-            elif msg.is_error:
-                detail = msg.result or "; ".join(map(str, msg.errors or [])) or msg.subtype
-                self.emit({"type": "error", "message": explain_error(str(detail))})
-                self.errored = True
-
-    # --- tool execution ----------------------------------------------------
-    def _claim_use(self, name: str, args: dict) -> dict:
-        """Match an executing tool call to the tool_use block that announced it (same name + input)."""
-        for i, u in enumerate(self.pending_uses):
-            if u["name"] == name and u["input"] == args:
-                return self.pending_uses.pop(i)
-        for i, u in enumerate(self.pending_uses):
-            if u["name"] == name:
-                return self.pending_uses.pop(i)
-        return {"id": f"local_{len(self.session.tool_meta)}", "name": name, "input": args}
-
-    def make_handler(self, tool):
-        async def handler(args: dict) -> dict:
-            use = self._claim_use(tool.name, args or {})
-            self.emit(
-                {
-                    "type": "tool_start",
-                    "id": use["id"],
-                    "name": tool.name,
-                    "label": tool.label or tool.name,
-                    "secret": tool.secret,
-                    "input": None if tool.secret else _preview(args or {}),
-                }
-            )
-            r = await asyncio.to_thread(self.agent._run_tool, tool, use)
-            self.session.tool_meta[use["id"]] = {"summary": r.summary, "images": r.images, "card": r.card}
-            self.pending_results.append(
-                {"type": "tool_result", "tool_use_id": use["id"], "content": r.content, **({"is_error": True} if r.is_error else {})}
-            )
-            self.emit(
-                {
-                    "type": "tool_end",
-                    "id": use["id"],
-                    "ok": not r.is_error,
-                    "summary": r.summary,
-                    "images": r.images,
-                    "card": r.card,
-                    "secret": tool.secret,
-                }
-            )
-            if r.state_changed:
-                self.emit(self.agent._state_event())
-            return {"content": to_mcp_content(r.content), **({"is_error": True} if r.is_error else {})}
-
-        return handler
-
-
-def _preview(inp: dict) -> str:
-    if "code" in inp:
-        return inp["code"]
-    s = json.dumps(inp, ensure_ascii=False, indent=1)
-    return s if len(s) < 1500 else s[:1500] + "…"
-
-
-def explain_error(detail: str) -> str:
-    low = detail.lower()
-    if any(k in low for k in ("login", "authenticat", "401", "oauth", "credential", "not logged")):
-        return (
-            "Claude Code isn't signed in to your Claude account. In a terminal run `claude` and use /login "
-            "(or `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN), then try again.\n\nDetail: " + detail[:300]
-        )
-    if "rate" in low and "limit" in low or "usage limit" in low:
-        return "You've hit your Claude plan's usage limit for now. It resets after a while; check claude.ai for when.\n\nDetail: " + detail[:300]
-    return detail[:800]
 
 
 def _run_async(coro_factory, events: "queue.Queue", already_reported=lambda: False) -> None:

@@ -169,7 +169,22 @@ body.brain #scroll, body.brain .composer{display:none}
 .card{border:1px solid var(--accent);background:var(--accent-soft);border-radius:12px;padding:12px 14px;margin:10px 0}
 .card ul{margin:.3em 0;padding-left:1.1em}
 .badge.probe{background:var(--warn-soft);color:var(--warn)}
-dialog{border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink);width:min(720px,92vw);padding:18px}
+.agentlist{display:grid;gap:8px;margin:12px 0}
+.agentopt{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:12px;padding:10px 12px;cursor:pointer;background:var(--panel)}
+.agentopt:hover{border-color:var(--accent)}
+.agentopt.sel{border-color:var(--accent);background:var(--accent-soft)}
+.agentopt input{margin-top:5px}
+.agentopt b{font-weight:600}
+.agentopt .plan{font-size:12.5px;color:var(--muted)}
+.agentopt .det{font-size:12.5px;color:var(--muted);margin-top:2px;word-break:break-word}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--faint);margin-right:6px}
+.dot.ok{background:var(--good)}
+.frow{display:grid;grid-template-columns:150px 1fr;gap:8px;align-items:center;margin:6px 0;font-size:14px}
+.frow input,.frow select{font:inherit;font-size:14px;padding:6px 9px;border-radius:9px;border:1px solid var(--line);background:var(--panel);color:var(--ink);width:100%}
+.agentsub{border-top:1px solid var(--line);margin-top:10px;padding-top:8px}
+.agentsub h5{margin:6px 0;font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+dialog{border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink);width:min(720px,92vw);padding:18px;max-height:90vh;overflow-y:auto}
+#agentDlg .row{position:sticky;bottom:-18px;background:var(--panel);padding:10px 0 2px}
 dialog::backdrop{background:rgba(0,0,0,.35)}
 dialog textarea{border:1px solid var(--line);border-radius:10px;font-family:var(--mono);font-size:13px;height:60vh;padding:10px}
 dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-items:center}
@@ -231,6 +246,7 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-
       <span class="badge course" id="courseBadge" hidden></span>
       <span class="badge probe" id="probeBadge" hidden>🔍 measuring what you know</span>
       <button class="badge" id="modeBadge" hidden title="Click to leave this mode"></button>
+      <button class="btn" id="agentBtn" title="Which agent runs your tutor">🤖 <span id="agentName">agent</span></button>
       <button class="btn" id="brainBtn" title="Your knowledge brain (Ctrl+B)">🧠 <span id="brainCount">0</span></button>
       <button class="timer" id="timer" title="Focus time. Click when you take a break">⏱ 0 min</button>
       <span class="cost" id="cost"></span>
@@ -266,6 +282,29 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-
   </main>
 </div>
 <div class="drop" id="drop">Drop files to attach</div>
+
+<dialog id="agentDlg">
+  <b>Which agent runs your tutor?</b> <span class="muted">· the teaching system, brain and tools stay the same</span>
+  <div class="agentlist" id="agentList"></div>
+  <div class="frow"><label for="agModel">Model</label><input id="agModel" placeholder="leave empty for the agent's default"></div>
+  <div class="agentsub" id="agOpenai" hidden>
+    <h5>Endpoint</h5>
+    <div class="frow"><label>Preset</label><select id="agPreset"></select></div>
+    <div class="frow"><label>Base URL</label><input id="agBase"></div>
+    <div class="frow"><label>API key env var</label><input id="agKeyEnv" placeholder="empty for local models"></div>
+    <div class="frow"><label>Model</label><input id="agOModel" placeholder="e.g. qwen3:14b"></div>
+  </div>
+  <div class="agentsub" id="agCustom" hidden>
+    <h5>Your agent's command</h5>
+    <div class="frow"><label>Command</label><input id="agCmd" placeholder="myagent --mcp-url {mcp_url} --prompt-file {prompt_file}"></div>
+    <div class="muted" style="font-size:12.5px">Placeholders: <code>{mcp_url}</code> (UniHarness tools over MCP/HTTP), <code>{prompt_file}</code>, <code>{system_file}</code>, <code>{workdir}</code>, <code>{model}</code>. Without <code>{prompt_file}</code> the prompt is sent on stdin. Whatever it prints is the tutor's reply.</div>
+  </div>
+  <div class="agentsub">
+    <h5>Background brain work</h5>
+    <div class="frow"><label>Extract knowledge with</label><select id="agBrain"></select></div>
+  </div>
+  <div class="row"><span class="muted" id="agentMsg"></span><button class="btn" id="agentCancel">Cancel</button><button class="btn primary" id="agentSave">Use this agent</button></div>
+</dialog>
 
 <dialog id="profileDlg">
   <b>How I like to learn</b> <span class="muted">· data/profile.yaml: applies from your next message</span>
@@ -400,6 +439,7 @@ function applyState(st){
   $("#modeBadge").hidden = !st.skill; if (st.skill) $("#modeBadge").textContent = st.skill + " ✕";
   $("#probeBadge").hidden = st.phase !== "probe";
   $("#brainCount").textContent = (st.brain && st.brain.nodes) || 0;
+  if (st.agent) $("#agentName").textContent = st.agent;
   const lk = st.session_knowledge || [];
   $("#learnedSec").hidden = !lk.length;
   $("#learnedList").innerHTML = lk.slice().reverse().map(n => `<li data-id="${n.id}">${renderMd(n.statement).replace(/^<p>|<\/p>\s*$/g, "")}</li>`).join("");
@@ -762,6 +802,51 @@ $("#bImport").onclick = async () => {
   poll();
 };
 window.addEventListener("resize", () => { if (document.body.classList.contains("brain") && B.data) drawBrain(B.data); });
+
+/* ---------------- agent picker ---------------- */
+const AG = { info:null, sel:null };
+async function openAgents(){
+  AG.info = await (await fetch("/api/agents")).json();
+  const s = AG.info.settings; AG.sel = s.agent;
+  $("#agentList").innerHTML = AG.info.agents.map(a => `
+    <label class="agentopt ${a.key === AG.sel ? "sel" : ""}" data-k="${a.key}">
+      <input type="radio" name="ag" value="${a.key}" ${a.key === AG.sel ? "checked" : ""}>
+      <div><div><span class="dot ${a.ready ? "ok" : ""}"></span><b>${esc(a.label)}</b> <span class="plan">· ${esc(a.plan)}</span></div>
+      <div class="det">${esc(a.detail)}</div></div></label>`).join("");
+  $("#agentList").querySelectorAll("input").forEach(r => r.onchange = () => { AG.sel = r.value; agentFields(); });
+  $("#agModel").value = s.model || "";
+  const o = s.openai_compatible, P = AG.info.endpoint_presets;
+  $("#agPreset").innerHTML = Object.entries(P).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join("") + `<option value="other">Other…</option>`;
+  $("#agPreset").value = o.preset in P ? o.preset : "other";
+  $("#agBase").value = o.base_url || ""; $("#agKeyEnv").value = o.api_key_env || ""; $("#agOModel").value = o.model || "";
+  $("#agCmd").value = (s.custom || {}).command || "";
+  $("#agBrain").innerHTML = `<option value="same">the same agent</option>` + AG.info.agents.map(a => `<option value="${a.key}">${esc(a.label)}</option>`).join("");
+  $("#agBrain").value = s.brain_agent || "same";
+  $("#agentMsg").textContent = ""; agentFields(); $("#agentDlg").showModal();
+}
+function agentFields(){
+  document.querySelectorAll(".agentopt").forEach(l => l.classList.toggle("sel", l.dataset.k === AG.sel));
+  $("#agOpenai").hidden = AG.sel !== "openai-compatible";
+  $("#agCustom").hidden = AG.sel !== "custom";
+}
+$("#agPreset").onchange = () => {
+  const p = AG.info.endpoint_presets[$("#agPreset").value]; if (!p) return;
+  $("#agBase").value = p.base_url; $("#agKeyEnv").value = p.api_key_env; if (p.model) $("#agOModel").value = p.model;
+};
+$("#agentBtn").onclick = openAgents;
+$("#agentCancel").onclick = () => $("#agentDlg").close();
+$("#agentSave").onclick = async () => {
+  const body = { agent: AG.sel, model: $("#agModel").value.trim(), brain_agent: $("#agBrain").value,
+    openai_compatible: { preset: $("#agPreset").value, base_url: $("#agBase").value.trim(), api_key_env: $("#agKeyEnv").value.trim(), model: $("#agOModel").value.trim() },
+    custom: { command: $("#agCmd").value.trim(), label: "Custom agent" } };
+  $("#agentMsg").textContent = "Switching…";
+  const r = await fetch("/api/agents", { method:"PUT", headers:{ "Content-Type":"application/json" }, body: JSON.stringify(body) });
+  const d = await r.json();
+  if (!r.ok || !d.ok){ $("#agentMsg").textContent = "⚠ " + (d.error || d.detail || "Could not switch"); return; }
+  $("#agentDlg").close();
+  const label = AG.info.agents.find(a => a.key === AG.sel).label;
+  $("#agentName").textContent = label;
+};
 
 /* ---------------- boot ---------------- */
 (async () => {
