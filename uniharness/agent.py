@@ -20,6 +20,8 @@ from datetime import datetime
 from typing import Any, Iterator
 
 from .brain import Brain, extract_session, uncovered_session_text
+from .plan import describe as describe_plan
+from .plan import progress as plan_progress
 from .config import Config
 from .llm import LLM, TurnResult
 from .profile import load_profile, render_profile
@@ -88,7 +90,9 @@ class Agent:
             if due:
                 dyn.append(f"{len(due)} concept(s) due for review across courses.")
         # Graph-RAG: pull what the brain already holds about what's being discussed.
-        query = " ".join(filter(None, [self._last_user_text(), (s.plan or {}).get("goal", ""), (s.assessment or {}).get("goal", "")]))
+        cur = (s.plan or {}).get("current")
+        cur_title = next((n["title"] for n in (s.plan or {}).get("nodes", []) if n["id"] == cur), "")
+        query = " ".join(filter(None, [self._last_user_text(), (s.plan or {}).get("goal", ""), cur_title, (s.assessment or {}).get("goal", "")]))
         if query.strip():
             ctx = self.brain.context_for(query, s.course, self.learner.mastery_map())
             if ctx:
@@ -113,8 +117,16 @@ class Agent:
                 f"Ceiling: {a.get('ceiling')}\nStart from: {a.get('start_from')}"
             )
         if s.plan:
-            steps = "\n".join(f"{i + 1}. [{st['status']}] {st['title']}" for i, st in enumerate(s.plan["steps"]))
-            dyn.append(f"# Session plan (visible to learner)\nGoal: {s.plan['goal']}\n{steps}")
+            dyn.append("# The plan map (the learner sees it live)\n" + describe_plan(s.plan))
+        elif s.course:
+            ap = self.learner.course(s.course).get("active_plan")
+            if ap and not ap.get("completed"):
+                p = plan_progress(ap)
+                dyn.append(
+                    f"# Unfinished plan from an earlier session\nGoal: {ap['goal']} ({p['done']}/{p['total']} covered, last at "
+                    f"{p['current_title'] or 'the start'}). If the learner wants to keep going on it, call plan_continue; "
+                    "if they want something else, leave it."
+                )
         if s.parked:
             dyn.append("# Parking lot\n" + "\n".join(f"{i + 1}. {p['text']}" for i, p in enumerate(s.parked)))
         open_p = {k: v for k, v in s.problems.items() if not v.get("revealed")}
@@ -345,6 +357,15 @@ class Agent:
             {"id": n["id"], "statement": n["statement"], "kind": n["kind"]} for n in self.brain.session_nodes(self.session.id)
         ][-40:]
         st["brain"] = self.brain.stats()
+        if self.session.plan:
+            mm = self.learner.mastery_map(self.session.course)
+            from .store import slugify as _sl
+
+            st["plan_progress"] = plan_progress(self.session.plan)
+            st["plan_mastery"] = {n["id"]: mm.get(_sl(n["concept"])) for n in self.session.plan["nodes"] if n.get("concept")}
+        elif self.session.course:
+            ap = self.learner.course(self.session.course).get("active_plan")
+            st["resumable_plan"] = {"goal": ap["goal"], **{k: v for k, v in plan_progress(ap).items() if k != "statuses"}} if ap and not ap.get("completed") else None
         st["billing"] = getattr(self.llm, "billing", "api")
         if st["billing"] != "api":
             st["cost_usd"] = 0  # covered by your plan (or local): nothing to meter

@@ -93,7 +93,7 @@ def t_probe_done(args, ctx: ToolContext) -> ToolResult:
         lines.append(f"**Starting from:** {args['start_from']}")
     card = "\n".join(lines)
     return ToolResult(
-        "Assessment saved and shown to the learner as a card. Now plan (set_plan) from start_from to the goal and begin teaching.",
+        "Assessment saved and shown to the learner as a card. Now plan: draw the map with plan_init from start_from to the goal (mark strands they hold as held), explain the approach, and ask them to confirm.",
         summary="assessment",
         card=card,
         state_changed=True,

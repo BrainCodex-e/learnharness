@@ -4,6 +4,7 @@ A personal teaching agent for **any** university course: engineering, sciences, 
 
 - **Harness any agent:** the tutor can run on **Claude Code** (your Claude plan, the default), **Codex** (your ChatGPT plan), **Gemini CLI** (your Google account), **any MCP-capable command-line agent**, **any OpenAI-compatible endpoint** (local models via Ollama / LM Studio, or OpenRouter, OpenAI, Gemini API…), or an Anthropic API key. Switch with the 🤖 button, even mid-course: the brain, learner model, skills and tools stay the same.
 - **Probe first:** before teaching a new goal, it asks a few sharp questions to find your floor (what you reliably reason from) and your ceiling (where your reasoning runs out). You get an assessment card, then a plan from that point to the goal.
+- **A live plan map:** after measuring your level, the tutor draws a dependency map from what you hold to your goal (foundations at the bottom, goal on top), explains the approach, and waits for your OK. Every question moves "📍 you are here"; the map is redrawn when teaching shows it was wrong; unfinished plans carry over to your next session.
 - **The brain:** every idea that lands becomes a proposition in a graph, linked by reasoning chains ("these premises ⇒ this conclusion"). The same idea learned in two courses is one node with both tags, so it can bridge from DSP to probability to neuroscience. It's searched on every message (graph-RAG) and you can browse it (🧠 button).
 - **Modes (skills):** `/teach`, `/practice`, `/grill`, `/verify`, `/quick`, `/stuck`, `/lecture`, `/exam`, `/feynman`, `/intuition`, `/cheatsheet`, plus any you write yourself.
 - **Researches the web** when your materials and brain don't cover something, or when it needs to be current. It reads real sources, cites them inline, and can keep good ones in your brain with their links (`/research <topic>`).
@@ -78,6 +79,19 @@ You don't have to use commands; asking "quiz me on root locus" switches modes by
 5. You get a card: ✅ solid / 🟡 partial / ⭕ gap per strand, your floor, your edge, and where teaching starts. Those results go into your learner model.
 
 The rules live in `uniharness/prompts/probe.md`; edit them to change how it measures.
+
+## The plan map
+
+After the probe, the tutor plans (it's told to think hard here) and draws the plan as a **dependency map** in a panel beside the chat (🗺 in the top bar):
+
+- **Nodes are landmarks**, not lesson steps: ◆ foundations (taken as given) at the bottom, the stations in between, ★ your goal on top. An arrow means "needed before". Only what's on the path to your goal is on the map, and what you already know is shown dashed and skipped.
+- **You approve it first.** The tutor explains the approach in a few sentences and waits: *✓ Looks good* or *✎ Change something*.
+- **It moves with you.** Every question is tagged with its node, so 📍 *you are here* moves as you go. Covered nodes fill in, answer dots show how each one went (green / amber / red), and a small dot shows your mastery of that node's concept.
+- **It changes when it was wrong.** If teaching shows a missing foundation or something you already know, the tutor redraws the map (progress is kept, and the reason is shown under the map). "A map that can't change is a wrong map."
+- **Click a node** to see what it builds on, then *▶ Work on this next*, *✓ I already know this* (it checks you quickly first), or *❓ Why is this on the path?*
+- **It carries over.** An unfinished plan is offered at your next session in that course (*↻ Continue…*).
+
+The planning rules live in `uniharness/prompts/base.md` ("The plan"), and the model is in `plan.py`.
 
 ## The brain
 
@@ -176,6 +190,7 @@ your message
 | `llm.py` | Optional API-key backend (streaming, prompt caching) and a scripted fake for tests |
 | `tools/python_exec.py` | Sandboxed-ish Python runner; plots go to both you and the model |
 | `tools/materials.py` | Courses, PDF text extraction, BM25 search (no vector DB needed) |
+| `plan.py`, `tools/plan_tools.py` | The plan map: validation (one goal, no cycles, nothing off-path), statuses, carry-over |
 | `brain.py` | Knowledge graph: storage, dedupe/merge, graph-RAG retrieval, LLM extraction, imports |
 | `tools/brain_tools.py` | `brain_search`, `brain_add`, `brain_node`, `brain_import`, `begin_probe`, `probe_done` |
 | `search.py` | BM25 + trigram similarity used by materials and the brain |

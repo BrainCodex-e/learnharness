@@ -94,7 +94,7 @@ def test_probe_flow_and_brain_context(cfg):
             "strands": [{"concept": "supply", "level": "solid", "evidence": "explained profit motive"},
                         {"concept": "elasticity", "level": "gap", "evidence": "confused slope with elasticity"}],
             "floor": "supply curve logic", "ceiling": "percent-change reasoning", "start_from": "percent changes vs slopes"}},
-         {"type": "tool_use", "name": "set_plan", "input": {"goal": "elasticity", "steps": ["percent change", "elasticity"]}}],
+         {"type": "tool_use", "name": "plan_init", "input": {"goal": "elasticity", "nodes": [{"id": "pct", "title": "percent change"}, {"id": "el", "title": "elasticity", "kind": "goal"}], "edges": [{"from": "pct", "to": "el"}]}}],
         [{"type": "text", "text": "Let's start with percent changes."}],
     ])
     a = Agent(cfg, llm)

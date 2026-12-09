@@ -7,9 +7,6 @@ from datetime import datetime
 
 from . import Tool, ToolContext, ToolResult, obj
 
-STEP_STATUS = ("todo", "doing", "done", "skipped")
-
-
 def t_set_course(args, ctx: ToolContext) -> ToolResult:
     slug = ctx.materials.resolve(args["course"])
     if not slug:
@@ -17,42 +14,6 @@ def t_set_course(args, ctx: ToolContext) -> ToolResult:
         return ToolResult(f"No course matches '{args['course']}'. Existing: {names}. Use create_course.", is_error=True)
     ctx.session.course = slug
     return ToolResult(f"Active course: {slug}. Its conventions and learner model are now in your context.", summary=slug, state_changed=True)
-
-
-def t_set_plan(args, ctx: ToolContext) -> ToolResult:
-    steps = [{"title": str(s).strip(), "status": "todo"} for s in args.get("steps", []) if str(s).strip()]
-    if not steps:
-        return ToolResult("A plan needs at least one step.", is_error=True)
-    steps[0]["status"] = "doing"
-    ctx.session.plan = {"goal": args.get("goal", ""), "steps": steps}
-    return ToolResult(f"Plan set: {len(steps)} steps. It's visible to the learner in the sidebar.", summary=f"plan: {len(steps)} steps", state_changed=True)
-
-
-def t_update_plan(args, ctx: ToolContext) -> ToolResult:
-    plan = ctx.session.plan
-    if not plan:
-        return ToolResult("No plan yet; use set_plan.", is_error=True)
-    steps = plan["steps"]
-    if args.get("insert_after") is not None and args.get("title"):
-        i = int(args["insert_after"])
-        steps.insert(max(0, min(i, len(steps))), {"title": args["title"], "status": "todo"})
-        return ToolResult(f"Inserted step: {args['title']}", summary="step added", state_changed=True)
-    idx = int(args.get("step", 0)) - 1
-    if not 0 <= idx < len(steps):
-        return ToolResult(f"step must be 1..{len(steps)}", is_error=True)
-    status = args.get("status", "done")
-    if status not in STEP_STATUS:
-        return ToolResult(f"status must be one of {STEP_STATUS}", is_error=True)
-    steps[idx]["status"] = status
-    if args.get("title"):
-        steps[idx]["title"] = args["title"]
-    # Advance the "doing" marker automatically.
-    if status in ("done", "skipped") and not any(s["status"] == "doing" for s in steps):
-        nxt = next((s for s in steps if s["status"] == "todo"), None)
-        if nxt:
-            nxt["status"] = "doing"
-    done = sum(s["status"] in ("done", "skipped") for s in steps)
-    return ToolResult(f"Plan: {done}/{len(steps)} done.", summary=f"plan {done}/{len(steps)}", state_changed=True)
 
 
 def t_park(args, ctx: ToolContext) -> ToolResult:
@@ -146,29 +107,6 @@ def t_reset_focus(args, ctx: ToolContext) -> ToolResult:
 
 TOOLS = [
     Tool("set_course", "Switch the active course.", obj({"course": {"type": "string"}}, ["course"]), t_set_course, label="Switching course"),
-    Tool(
-        "set_plan",
-        "Show the learner a short plan for this session in the sidebar (3–7 coarse steps from where they are to the goal). "
-        "Steps are landmarks, not a script.",
-        obj({"goal": {"type": "string"}, "steps": {"type": "array", "items": {"type": "string"}}}, ["goal", "steps"]),
-        t_set_plan,
-        label="Planning",
-    ),
-    Tool(
-        "update_plan",
-        "Mark a plan step (1-based) done/skipped/doing, rename it, or insert a new step after index `insert_after`. "
-        "Adapt the plan when the learner turns out to know more or less than expected.",
-        obj(
-            {
-                "step": {"type": "integer"},
-                "status": {"type": "string", "enum": list(STEP_STATUS)},
-                "title": {"type": "string"},
-                "insert_after": {"type": "integer"},
-            }
-        ),
-        t_update_plan,
-        label="Updating plan",
-    ),
     Tool(
         "park_tangent",
         "Park a side question or idea so it isn't lost but doesn't derail the current step.",
