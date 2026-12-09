@@ -16,6 +16,8 @@ dependencies = [
   "uvicorn>=0.29",
   "python-multipart>=0.0.9",
   "pyyaml>=6",
+  "pypdfium2",
+  "pillow",
   "pypdf>=4",
   "rich>=13",
   # used by the agent's run_python tool to check answers numerically

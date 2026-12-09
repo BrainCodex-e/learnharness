@@ -93,6 +93,20 @@ After the probe, the tutor plans (it's told to think hard here) and draws the pl
 
 The planning rules live in `uniharness/prompts/base.md` ("The plan"), and the model is in `plan.py`.
 
+## Interactive learning (beyond chat)
+
+- **Question cards.** Checks, predictions and probe questions come as cards: multiple choice, free text, or a number (with tolerance). Each card has a box for your reasoning, which can be messy, and a confidence rating from 1 to 5. The correct answer stays hidden from the page; the server grades the card and tells the tutor. A confident wrong answer is treated as a misconception to fix.
+- **Coding questions.** You get a small editor (Tab indents). **▶ Run tests** runs hidden tests against your code in a sandboxed subprocess. Then you submit. The tests are checked against a reference solution before you ever see the question.
+- **Interactive demos.** The tutor can build a small HTML/JS simulation, such as a step response with a damping slider. It runs inline in a sandboxed iframe with no network access.
+- **Annotated figures.** The tutor can cut out part of a page from your course PDFs and draw arrows, boxes and labels on it ("look *here*").
+- **Side questions.** Use 💬 **Aside**, or select any text in the lesson and click *Ask aside*. You get a quick answer in a side panel, and the lesson's flow and plan stay as they were.
+- **Dictation.** The 🎤 button sits on the composer and on every reasoning box. **EN/HE** switches the language. This needs Chrome or Edge; the button hides itself when the browser has no speech recognition.
+- **Drawing pad.** 🖊 opens a canvas for circuits, diagrams and handwritten math, with pens, colours, an eraser and undo. The sketch is attached to your next message as an image.
+- **Flashcards.** Use `/flashcards`, or the tutor adds cards while you learn. 🃏 reviews the cards that are due, with spaced repetition (SM-2: Again/Hard/Good/Easy, keys 1–4). Grades also feed the mastery model.
+- **Practice from memory.** In 🧠, open any fact, concept or mistake, then click **＋ Practice set**. **🏋️ Practise N selected →** starts a practice session on exactly those.
+
+Guard rails: during the opening probe, the tutor can only ask questions. It can't plan, teach or write to memory until it has finished assessing you. Until you confirm the plan, it can't start teaching from it. Extracted memory runs through an **identity auditor**, which checks that "the same fact" really is the same fact before merging.
+
 ## Memory: one graph (graph RAG)
 
 Everything UniHarness remembers is **one graph**, which it calls the brain:

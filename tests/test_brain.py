@@ -172,3 +172,19 @@ def test_server_brain_endpoints(cfg):
     assert c.get("/api/brain", params={"q": "entropy"}).json()["nodes"]
     assert c.delete(f"/api/brain/node/{nid}").json()["ok"]
     _ = json
+
+
+def test_auditor_merges_reworded_duplicates_only(cfg):
+    b = Brain(cfg.brain_path)
+    nid, _ = b.add_node("A causal LTI system is BIBO stable exactly when all poles lie in the open left half-plane.", "result", ["stability"], "ctrl")
+    other, _ = b.add_node("Root locus branches start at open-loop poles.", "fact", ["root locus"], "ctrl")
+    llm = FakeLLM([], structured_script=[
+        {"propositions": [
+            {"key": "p1", "statement": "A causal LTI system is BIBO-stable iff every pole is in the open left half-plane.", "kind": "result", "concepts": ["stability"]},
+            {"key": "p2", "statement": "Root locus branches end at open-loop zeros or infinity.", "kind": "fact", "concepts": ["root locus"]}],
+         "chains": []},
+        {"same": [{"key": "p1", "node": nid}, {"key": "p2", "node": "n999"}]},  # p2 -> unknown node is ignored
+    ])
+    r = extract_into_brain(llm, b, "lecture text", "ctrl", {"type": "file", "ref": "ctrl/l1.pdf"})
+    assert r["reused"] == [nid] and len(r["created"]) == 1
+    assert "candidate" in llm.structured_calls[1] and nid in llm.structured_calls[1]

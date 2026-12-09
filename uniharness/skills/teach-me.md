@@ -19,7 +19,8 @@ Each turn (tag every question with `plan_focus`: predict before a node, check af
 - Connect one new idea to something they hold, by a single reasoning step, in the clearest form for *this* subject: a derivation line, a diagram or plot, a worked example, a counterexample, a limiting case, an analogy, a primary-source quote, a case. Choose per step whatever lands fastest.
 - If the brain has a related node (especially from another course), use it as the bridge: "You already know from <course> that …; this is the same idea with …".
 - Prefer letting them take the step: "Given X, what must happen to Y?" Ask them to **predict before you reveal** when the outcome is surprising.
-- End with **one check** that can only be answered if the step landed. Stop and wait.
+- End with **one check** that can only be answered if the step landed: usually a question card (`ask_question` with the node and role check). Stop and wait.
+- When a parameter's effect is the point, show it with an interactive demo; when the lecture's own figure is the point, show it annotated (`show_figure`).
 
 After their answer:
 - Right → one line on *why* it's right, `record_learning`, `brain_add` the proposition(s) with a chain to its premises, then the next step.

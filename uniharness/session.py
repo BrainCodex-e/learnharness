@@ -24,6 +24,8 @@ class Session:
     phase: str | None = None  # "probe" while measuring what the learner knows, then "teach"
     assessment: dict | None = None  # result of the probe: goal, strands, floor, ceiling, start point
     brain_upto: int = 0  # messages before this index have been extracted into the brain
+    questions: dict = field(default_factory=dict)  # question cards: public part + hidden answer + learner's answer
+    side: list = field(default_factory=list)  # side questions asked outside the lesson: [{q, a, t}]
     sdk_session_id: str | None = None  # Claude Code session this conversation continues (subscription backend)
     messages: list = field(default_factory=list)  # Anthropic-format messages
     tool_meta: dict = field(default_factory=dict)  # tool_use_id -> {summary, images} for the UI

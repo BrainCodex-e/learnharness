@@ -222,21 +222,26 @@ class Agent:
         return None, say(f"Unknown command `/{cmd}`. Type `/help`.")
 
     # -------------------------------------------------------------------- loop
-    def send(self, text: str, attachments: list[dict] | None = None) -> Iterator[Event]:
+    def send(self, text: str, attachments: list[dict] | None = None, answer: dict | None = None) -> Iterator[Event]:
         """Process one user message. Yields events:
         text {text} · tool_start {id,name,label,secret} · tool_end {id,ok,summary,images,secret}
         state {...} · error {message} · done {}
         """
+        closed = False
         try:
-            yield from self._send(text, attachments or [])
+            yield from self._send(text, attachments or [], answer)
+        except GeneratorExit:  # the browser went away mid-reply: still save, just don't talk to it
+            closed = True
+            raise
         except Exception as e:  # surface errors in the UI instead of hanging
             traceback.print_exc()
             yield {"type": "error", "message": f"{type(e).__name__}: {e}"}
         finally:
             self.session.save(self.cfg.sessions_dir)
             self._maybe_extract()
-            yield self._state_event()
-            yield {"type": "done"}
+            if not closed:
+                yield self._state_event()
+                yield {"type": "done"}
 
     def _maybe_extract(self) -> None:
         """Ongoing knowledge: once enough new teaching has piled up, extract it into the brain in the background."""
@@ -262,9 +267,26 @@ class Agent:
                     return t[:2000]
         return ""
 
-    def _send(self, text: str, attachments: list[dict]) -> Iterator[Event]:
+    def _send(self, text: str, attachments: list[dict], answer: dict | None = None) -> Iterator[Event]:
         s = self.session
         text = text.strip()
+        if answer:
+            from .tools.interaction_tools import answer_message
+
+            q = s.questions.get(answer.get("qid", ""))
+            if not q:
+                yield {"type": "error", "message": "That question no longer exists."}
+                return
+            if q.get("answer") is not None:
+                yield {"type": "error", "message": "You already answered that one."}
+                return
+            blocks, verdict = answer_message(q, answer)
+            q["answer"] = {k: v for k, v in answer.items() if k != "qid"}
+            q["verdict"] = verdict
+            s.messages.append({"role": "user", "content": [*attachments, *blocks]})
+            yield {"type": "state", "state": self._state_event()["state"]}
+            yield from self._respond()
+            return
         if text.startswith("/"):
             text, events = self._command(text)
             yield from events
@@ -279,7 +301,11 @@ class Agent:
         s.messages.append({"role": "user", "content": content})
         if s.title == "New session" and text:
             s.title = text[:60] + ("…" if len(text) > 60 else "")
+        yield from self._respond()
 
+    def _respond(self) -> Iterator[Event]:
+        s = self.session
+        content = s.messages[-1]["content"]
         if hasattr(self.llm, "run_turn"):
             # Subscription backend: Claude Code runs the tool loop; we just relay its events.
             yield from self.llm.run_turn(self, content)
@@ -315,7 +341,7 @@ class Agent:
                     "input": None if (tool and tool.secret) else _preview(u["input"]),
                 }
                 r = self._run_tool(tool, u)
-                s.tool_meta[u["id"]] = {"summary": r.summary, "images": r.images, "card": r.card}
+                s.tool_meta[u["id"]] = {"summary": r.summary, "images": r.images, "card": r.card, "question": r.question, "demo": r.demo}
                 results.append(
                     {
                         "type": "tool_result",
@@ -331,6 +357,8 @@ class Agent:
                     "summary": r.summary,
                     "images": r.images,
                     "card": r.card,
+                    "question": r.question,
+                    "demo": r.demo,
                     "secret": bool(tool and tool.secret),
                 }
                 if r.state_changed:
@@ -343,6 +371,9 @@ class Agent:
     def _run_tool(self, tool: Tool | None, use: dict) -> ToolResult:
         if tool is None:
             return ToolResult(f"Unknown tool {use['name']}", is_error=True, summary="unknown tool")
+        blocked = self._phase_block(tool.name, use.get("input") or {})
+        if blocked:
+            return ToolResult(blocked, is_error=True, summary="not yet")
         ctx = ToolContext(self.cfg, self.session, self.learner, self.materials, self.skills(), llm=self.brain_llm, brain=self.brain)
         try:
             return tool.fn(use.get("input") or {}, ctx)
@@ -352,6 +383,22 @@ class Agent:
             traceback.print_exc()
             return ToolResult(f"Tool failed: {type(e).__name__}: {e}", is_error=True, summary="failed")
 
+    # Each phase has its own job; tools that belong to another phase are refused with a reason (all agents).
+    PROBE_BLOCKED = {"plan_init", "plan_focus", "plan_confirm", "plan_mark", "brain_add", "commit_answer", "ask_code", "show_demo", "add_flashcards"}
+
+    def _phase_block(self, name: str, args: dict) -> str | None:
+        s = self.session
+        if s.phase == "probe":
+            if name in self.PROBE_BLOCKED:
+                return ("You're in the probe: measuring, not teaching. Finish with probe_done (goal, strands, floor, ceiling, "
+                        "start_from) before planning or teaching.")
+            if name == "ask_question" and args.get("role") not in (None, "probe"):
+                return "During the probe, questions have role 'probe'."
+        if s.plan and not s.plan.get("confirmed") and not s.plan.get("completed"):
+            if name in ("plan_focus", "ask_code", "show_demo") or (name == "ask_question" and args.get("node")):
+                return "The learner hasn't approved the plan yet. Present the approach, ask them to confirm, and wait (plan_confirm when they agree)."
+        return None
+
     def _state_event(self) -> Event:
         st = self.session.ui_state(self.llm.model)
         st["learner"] = self.learner.overview()
@@ -359,6 +406,10 @@ class Agent:
             {"id": n["id"], "statement": n["statement"], "kind": n["kind"]} for n in self.brain.session_nodes(self.session.id)
         ][-40:]
         st["brain"] = self.brain.stats()
+        st["side"] = self.session.side[-20:]
+        from .flashcards import Flashcards
+
+        st["flashcards"] = Flashcards.shared(self.cfg.data_dir / "flashcards.json").stats()
         if self.session.plan:
             mm = self.learner.mastery_map(self.session.course)
             from .store import slugify as _sl
@@ -379,6 +430,35 @@ class Agent:
         st["break_every"] = a.get("break_every_minutes") if a.get("enabled") else None
         return {"type": "state", "state": st}
 
+    def side_answer(self, question: str) -> str:
+        """Answer a side question without touching the lesson: own context, no tools, kept in session.side."""
+        from .turns import render_history
+
+        hist = render_history(self.session, max_chars=6000) if self.session.messages else ""
+        mem = self.memory.context_for(question, self.session.course)
+        prompt = (
+            "You are the learner's tutor answering a quick SIDE QUESTION asked in a side panel during a lesson. Answer it "
+            "directly and briefly (under ~150 words, LaTeX for math), connect it to the lesson if useful, and don't continue "
+            "or change the lesson itself. If it needs a long answer, give the gist and suggest exploring it after the lesson.\n\n"
+            + (f"<lesson_so_far>\n{hist}\n</lesson_so_far>\n\n" if hist else "")
+            + (f"<their_memory>\n{mem}\n</their_memory>\n\n" if mem else "")
+            + f"Side question: {question}"
+        )
+        ans = self.llm.complete(prompt, max_tokens=700)
+        self.session.side.append({"q": question, "a": ans, "t": datetime.now().strftime("%H:%M")})
+        self.session.save(self.cfg.sessions_dir)
+        return ans
+
+    def _public_question(self, q: dict | None) -> dict | None:
+        if not q:
+            return None
+        full = self.session.questions.get(q["id"], {})
+        out = dict(q)
+        if full.get("answer") is not None:
+            out["answer"] = full["answer"]
+            out["verdict"] = full.get("verdict")
+        return out
+
     # ----------------------------------------------------------------- history
     def transcript(self) -> list[dict]:
         """Messages reshaped for the UI (text + tool chips + images), hiding raw tool payloads."""
@@ -394,7 +474,7 @@ class Agent:
                 blocks = m["content"] if isinstance(m["content"], list) else [{"type": "text", "text": m["content"]}]
                 if all(b.get("type") == "tool_result" for b in blocks):
                     continue
-                text = "\n".join(b["text"] for b in blocks if b.get("type") == "text")
+                text = "\n".join(b["text"] for b in blocks if b.get("type") == "text" and not b["text"].startswith("[tutor-only]"))
                 n_att = sum(b.get("type") in ("image", "document") for b in blocks)
                 out.append({"role": "user", "text": text, "attachments": n_att})
             else:
@@ -416,6 +496,8 @@ class Agent:
                                 "input": None if (tool and tool.secret) else _preview(b["input"]),
                                 "summary": meta.get("summary", ""),
                                 "card": meta.get("card", ""),
+                                "demo": meta.get("demo"),
+                                "question": self._public_question(meta.get("question")),
                                 "images": meta.get("images", []),
                             }
                         )

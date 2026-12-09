@@ -83,7 +83,7 @@ def create_app(cfg: Config, make_llm, make_brain=None, managed: bool = False) ->
         return payload(get_agent(sid))
 
     @app.post("/api/sessions/{sid}/chat")
-    async def chat(sid: str, text: str = Form(""), files: list[UploadFile] = File(default=[])):
+    async def chat(sid: str, text: str = Form(""), answer: str = Form(""), files: list[UploadFile] = File(default=[])):
         a = get_agent(sid)
         attachments, names = [], []
         work = cfg.sessions_dir / f"{sid}_files"
@@ -110,15 +110,86 @@ def create_app(cfg: Config, make_llm, make_brain=None, managed: bool = False) ->
         if not lock.acquire(blocking=False):
             raise HTTPException(409, "Still answering the previous message")
 
+        ans = None
+        if answer:
+            try:
+                ans = json.loads(answer)
+            except json.JSONDecodeError:
+                lock.release()
+                raise HTTPException(400, "bad answer")
+
         def stream():
             try:
-                for ev in a.send(text, attachments):
+                for ev in a.send(text, attachments, ans):
                     if ev["type"] != "noop":
                         yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
             finally:
                 lock.release()
 
         return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+    # ------------------------------------------------------------ coding questions
+    @app.post("/api/sessions/{sid}/code/{qid}/run")
+    async def run_code_ep(sid: str, qid: str, request: Request):
+        from .tools.interaction_tools import run_code
+
+        a = get_agent(sid)
+        q = a.session.questions.get(qid)
+        if not q or q.get("kind") != "code":
+            raise HTTPException(404)
+        body = await request.json()
+        import asyncio
+
+        return await asyncio.to_thread(run_code, body.get("code", ""), q.get("tests", ""), cfg, sid)
+
+    # ------------------------------------------------------------ side questions
+    @app.post("/api/sessions/{sid}/side")
+    async def side(sid: str, request: Request):
+        import asyncio
+
+        a = get_agent(sid)
+        q = ((await request.json()).get("question") or "").strip()
+        if not q:
+            raise HTTPException(400)
+        try:
+            ans = await asyncio.to_thread(a.side_answer, q)
+        except Exception as e:
+            raise HTTPException(500, f"Couldn't answer: {e}")
+        return {"answer": ans, "side": a.session.side[-20:]}
+
+    # ------------------------------------------------------------ flashcards
+    from .flashcards import Flashcards
+
+    def cards():
+        return Flashcards.shared(cfg.data_dir / "flashcards.json")
+
+    @app.get("/api/flashcards")
+    def flashcards(course: str | None = None, due: int = 1):
+        fc = cards()
+        items = fc.due(course or None) if due else sorted(fc.cards.values(), key=lambda c: c["due"])
+        return {"cards": items, "stats": fc.stats(course or None)}
+
+    @app.post("/api/flashcards/{cid}/grade")
+    async def grade_card(cid: str, request: Request):
+        fc = cards()
+        if cid not in fc.cards:
+            raise HTTPException(404)
+        g = (await request.json()).get("grade")
+        try:
+            c = fc.grade(cid, g)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        if c.get("concept") and c.get("course"):  # reviews are evidence too
+            outcome = {"again": "wrong", "hard": "partial", "good": "correct", "easy": "correct"}[g]
+            LearnerModel.shared(cfg.learner_path).record(c["course"], c["concept"], outcome, f"flashcard: {c['front'][:80]}")
+        return {"card": c, "stats": fc.stats()}
+
+    @app.delete("/api/flashcards/{cid}")
+    def delete_card(cid: str):
+        fc = cards()
+        ok = fc.cards.pop(cid, None) is not None
+        fc.save()
+        return {"ok": ok}
 
     @app.get("/files/{sid}/{name}")
     def files(sid: str, name: str):
@@ -128,6 +199,10 @@ def create_app(cfg: Config, make_llm, make_brain=None, managed: bool = False) ->
             raise HTTPException(400)
         if not p.is_file():
             raise HTTPException(404)
+        if p.suffix.lower() == ".html":  # tutor-written demos: sandboxed, no network, no access to the app
+            return FileResponse(p, media_type="text/html", headers={
+                "Content-Security-Policy": "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:",
+            })
         return FileResponse(p)
 
     @app.post("/api/courses")

@@ -1,0 +1,404 @@
+"""Richer interactions: question cards, coding questions, interactive demos, annotated figures, flashcards."""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import time
+
+from ..plan import QTYPES, focus
+from ..store import safe_join
+from . import Tool, ToolContext, ToolResult, obj
+
+QKINDS = ("choice", "free", "number")
+QROLES = ("probe", "predict", "check", "review")
+
+
+# --------------------------------------------------------------------------- question cards
+def t_ask(args, ctx: ToolContext) -> ToolResult:
+    s = ctx.session
+    kind = args.get("kind", "free")
+    if kind not in QKINDS:
+        return ToolResult(f"kind must be one of {QKINDS}", is_error=True)
+    opts = [{"id": str(o.get("id") or chr(65 + i)), "text": str(o.get("text", ""))} for i, o in enumerate(args.get("options") or [])]
+    if kind == "choice" and len(opts) < 2:
+        return ToolResult("A choice question needs at least 2 options.", is_error=True)
+    role = args.get("role", "check")
+    node = args.get("node")
+    if node and s.plan and role in QTYPES:
+        try:
+            focus(s.plan, node, role)
+        except Exception as e:
+            return ToolResult(str(e), is_error=True)
+    qid = f"q{len(s.questions) + 1}"
+    public = {
+        "id": qid, "kind": kind, "role": role, "prompt": args["prompt"], "options": opts,
+        "thinking": bool(args.get("ask_thinking", True)), "confidence": bool(args.get("ask_confidence", role in ("probe", "check"))),
+        "node": node, "unit": args.get("unit", ""),
+    }
+    s.questions[qid] = {**public, "correct": args.get("correct"), "tolerance": args.get("tolerance"), "answer": None, "asked": time.time()}
+    return ToolResult(
+        f"Question {qid} is shown to the learner as a card"
+        + (" (with a box for their reasoning" + (" and a confidence rating)" if public["confidence"] else ")") if public["thinking"] else "")
+        + ". End your turn now and wait: their answer arrives as the next message.",
+        summary=qid, question=public, state_changed=bool(node),
+    )
+
+
+def grade_answer(q: dict, ans: dict) -> str | None:
+    """Auto-check where possible: choice and number questions with a committed answer."""
+    corr = q.get("correct")
+    if corr in (None, ""):
+        return None
+    if q["kind"] == "choice":
+        return "correct" if str(ans.get("choice")) == str(corr) else "incorrect"
+    if q["kind"] == "number":
+        try:
+            x, c = float(ans.get("number")), float(corr)
+        except (TypeError, ValueError):
+            return "incorrect"
+        tol = q.get("tolerance")
+        tol = float(tol) if tol not in (None, "") else max(abs(c) * 0.02, 1e-9)
+        return "correct" if abs(x - c) <= tol else "incorrect"
+    return None
+
+
+def answer_message(q: dict, ans: dict) -> tuple[list[dict], str | None]:
+    """Turn a card answer into the learner's message (+ a tutor-only line with the auto-check)."""
+    if q["kind"] == "code":
+        run = ans.get("run") or {}
+        lines = [f"[Answer to {q['id']}] My code:", f"```python\n{ans.get('code', '')}\n```"]
+        if run:
+            lines.append(f"Tests when I ran it: {run.get('passed', 0)}/{run.get('total', 0)} passed.")
+        verdict = ("correct" if run.get("total") and run.get("passed") == run.get("total") else "incorrect") if run else None
+    else:
+        if q["kind"] == "choice":
+            opt = next((o for o in q["options"] if o["id"] == str(ans.get("choice"))), {"id": ans.get("choice"), "text": ""})
+            main = f"{opt['id']}) {opt['text']}"
+        elif q["kind"] == "number":
+            main = f"{ans.get('number')} {q.get('unit') or ''}".strip()
+        else:
+            main = ans.get("text", "").strip() or "(no answer)"
+        lines = [f"[Answer to {q['id']}] {main}"]
+        if ans.get("thinking"):
+            lines.append(f"My reasoning: {ans['thinking'].strip()}")
+        if ans.get("confidence"):
+            lines.append(f"Confidence: {ans['confidence']}/5")
+        verdict = grade_answer(q, ans)
+    blocks = [{"type": "text", "text": "\n".join(lines)}]
+    if verdict:
+        exp = q.get("correct") if q["kind"] != "code" else None
+        blocks.append({"type": "text", "text": f"[tutor-only] Auto-check: {verdict}" + (f" (expected {exp})" if exp not in (None, "") else "")
+                       + ". Give feedback on their reasoning, record it (plan_focus outcome / record_learning)."})
+    return blocks, verdict
+
+
+# --------------------------------------------------------------------------- coding questions
+RUNNER = '''
+import json, sys, traceback, io, contextlib
+__learner_code = {code!r}
+__tests = {tests!r}
+ns = {{}}
+out = io.StringIO()
+result = {{"passed": 0, "total": 0, "failures": [], "error": None}}
+try:
+    with contextlib.redirect_stdout(out):
+        exec(compile(__learner_code, "your_code.py", "exec"), ns)
+except Exception:
+    result["error"] = traceback.format_exc(limit=3)
+if result["error"] is None:
+    tns = dict(ns)
+    try:
+        exec(compile(__tests, "tests.py", "exec"), tns)
+    except Exception:
+        result["error"] = "Test setup failed: " + traceback.format_exc(limit=2)
+    tests = [(k, v) for k, v in tns.items() if k.startswith("test_") and callable(v)]
+    result["total"] = len(tests)
+    for name, fn in tests:
+        try:
+            with contextlib.redirect_stdout(out):
+                fn()
+            result["passed"] += 1
+        except AssertionError as e:
+            result["failures"].append(f"{{name}}: {{e or 'assertion failed'}}")
+        except Exception as e:
+            result["failures"].append(f"{{name}}: {{type(e).__name__}}: {{e}}")
+result["stdout"] = out.getvalue()[-3000:]
+print("__RESULT__" + json.dumps(result))
+'''
+
+
+def run_code(code: str, tests: str, cfg, session_id: str) -> dict:
+    import subprocess
+    import sys
+
+    work = cfg.sessions_dir / f"{session_id}_files"
+    work.mkdir(parents=True, exist_ok=True)
+    script = work / "code_run.py"
+    script.write_text(RUNNER.format(code=code, tests=tests or ""), encoding="utf-8")
+    try:
+        p = subprocess.run([sys.executable, script.name], cwd=work, capture_output=True, text=True, timeout=cfg.python_timeout)
+    except subprocess.TimeoutExpired:
+        return {"passed": 0, "total": 0, "failures": [], "error": f"Timed out after {cfg.python_timeout}s (infinite loop?)", "stdout": ""}
+    if "__RESULT__" not in p.stdout:
+        return {"passed": 0, "total": 0, "failures": [], "error": (p.stderr or "no result")[-2000:], "stdout": ""}
+    return json.loads(p.stdout.split("__RESULT__", 1)[1].strip())
+
+
+def t_ask_code(args, ctx: ToolContext) -> ToolResult:
+    s = ctx.session
+    tests = args.get("tests", "")
+    if tests and "def test_" not in tests:
+        return ToolResult("tests must define functions named test_… that assert on the learner's code.", is_error=True)
+    if tests:  # the tests must at least load; check them against the reference solution if one was given
+        if args.get("reference"):
+            r = run_code(args["reference"], tests, ctx.cfg, s.id)
+            if r["error"] or r["passed"] != r["total"]:
+                return ToolResult(f"Your reference solution fails your tests: {r['error'] or r['failures']}. Fix them first.", is_error=True)
+    qid = f"q{len(s.questions) + 1}"
+    public = {"id": qid, "kind": "code", "role": args.get("role", "check"), "prompt": args["prompt"], "language": "python",
+              "starter": args.get("starter_code", ""), "has_tests": bool(tests), "node": args.get("node")}
+    if public["node"] and s.plan:
+        try:
+            focus(s.plan, public["node"], "check")
+        except Exception:
+            pass
+    s.questions[qid] = {**public, "tests": tests, "answer": None, "asked": time.time()}
+    return ToolResult(
+        f"Coding question {qid} is shown with an editor and a Run button (hidden tests: {'yes' if tests else 'no'}). End your turn and wait.",
+        summary=qid, question=public,
+    )
+
+
+# --------------------------------------------------------------------------- interactive demos
+DEMO_SHELL = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{{font:15px system-ui,sans-serif;margin:12px;color:#1f2328;background:#fff}}input[type=range]{{width:220px}}label{{display:block;margin:6px 0}}</style>
+</head><body>{body}</body></html>"""
+
+
+def t_demo(args, ctx: ToolContext) -> ToolResult:
+    html = args["html"]
+    if len(html) > 300_000:
+        return ToolResult("Demo too large (max 300 KB).", is_error=True)
+    if "<html" not in html.lower():
+        html = DEMO_SHELL.format(body=html)
+    work = ctx.cfg.sessions_dir / f"{ctx.session.id}_files"
+    work.mkdir(parents=True, exist_ok=True)
+    n = len(list(work.glob("demo_*.html"))) + 1
+    (work / f"demo_{n}.html").write_text(html, encoding="utf-8")
+    demo = {"url": f"/files/{ctx.session.id}/demo_{n}.html", "title": args.get("title", "Interactive demo"), "height": int(args.get("height", 420))}
+    return ToolResult(f"Demo '{demo['title']}' is shown to the learner (sandboxed, runs in their browser). Ask them to play with it and report what they notice.",
+                      summary=demo["title"], demo=demo)
+
+
+# --------------------------------------------------------------------------- figures (PDF crops, images, annotations)
+def _load_image(args, ctx: ToolContext):
+    from PIL import Image
+
+    src = args["source"]
+    if src.startswith("session:"):
+        p = safe_join(ctx.cfg.sessions_dir / f"{ctx.session.id}_files", src[8:])
+    else:
+        course = ctx.session.course or ""
+        if "/" in src and ctx.materials.exists(src.split("/", 1)[0]) and not src.startswith(("materials/", "notes/")):
+            course, src = src.split("/", 1)
+        if not course:
+            raise ValueError("no active course; pass 'session:<file>' or '<course>/<file>'")
+        p = safe_join(ctx.materials.root / course, src)
+    if not p.exists():
+        raise FileNotFoundError(src)
+    if p.suffix.lower() == ".pdf":
+        import pypdfium2 as pdfium
+
+        pdf = pdfium.PdfDocument(str(p))
+        page_no = int(args.get("page", 1))
+        if not 1 <= page_no <= len(pdf):
+            raise ValueError(f"page must be 1..{len(pdf)}")
+        img = pdf[page_no - 1].render(scale=2.2).to_pil()
+    else:
+        img = Image.open(p)
+    return img.convert("RGB")
+
+
+def annotate(img, annotations: list[dict]):
+    from PIL import ImageDraw, ImageFont
+
+    d = ImageDraw.Draw(img, "RGBA")
+    W, H = img.size
+    lw = max(3, W // 250)
+    try:
+        font = ImageFont.truetype("DejaVuSans-Bold.ttf", max(16, W // 45))
+    except OSError:
+        font = ImageFont.load_default()
+    colors = {"red": (220, 38, 38), "blue": (37, 99, 235), "green": (22, 163, 74), "orange": (234, 88, 12), "purple": (147, 51, 234), "teal": (13, 148, 136)}
+    for a in annotations or []:
+        c = colors.get(a.get("color", "red"), (220, 38, 38))
+        X = lambda v: float(v) * W  # noqa: E731
+        Y = lambda v: float(v) * H  # noqa: E731
+        t = a.get("type", "box")
+        if t in ("box", "highlight"):
+            box = [X(a["x"]), Y(a["y"]), X(a["x2"]), Y(a["y2"])]
+            if t == "highlight":
+                d.rectangle(box, fill=c + (60,))
+            else:
+                d.rectangle(box, outline=c + (255,), width=lw)
+        elif t == "circle":
+            d.ellipse([X(a["x"]), Y(a["y"]), X(a["x2"]), Y(a["y2"])], outline=c + (255,), width=lw)
+        elif t == "arrow":
+            import math
+
+            x1, y1, x2, y2 = X(a["x"]), Y(a["y"]), X(a["x2"]), Y(a["y2"])
+            d.line([x1, y1, x2, y2], fill=c + (255,), width=lw)
+            ang, L = math.atan2(y2 - y1, x2 - x1), lw * 5
+            d.polygon([(x2, y2), (x2 - L * math.cos(ang - 0.45), y2 - L * math.sin(ang - 0.45)), (x2 - L * math.cos(ang + 0.45), y2 - L * math.sin(ang + 0.45))], fill=c + (255,))
+        if a.get("text"):
+            tx, ty = X(a.get("tx", a.get("x2", a["x"]))), Y(a.get("ty", a.get("y2", a["y"])))
+            tb = d.textbbox((tx, ty), a["text"], font=font)
+            d.rectangle([tb[0] - 6, tb[1] - 4, tb[2] + 6, tb[3] + 4], fill=(255, 255, 255, 230), outline=c + (255,), width=2)
+            d.text((tx, ty), a["text"], fill=c + (255,), font=font)
+    return img
+
+
+def t_figure(args, ctx: ToolContext) -> ToolResult:
+    try:
+        img = _load_image(args, ctx)
+    except Exception as e:
+        return ToolResult(f"Can't open figure: {e}", is_error=True)
+    crop = args.get("crop")
+    if crop and len(crop) == 4:
+        W, H = img.size
+        x0, y0, x1, y1 = [max(0.0, min(1.0, float(v))) for v in crop]
+        if x1 > x0 and y1 > y0:
+            img = img.crop((int(x0 * W), int(y0 * H), int(x1 * W), int(y1 * H)))
+    img = annotate(img, args.get("annotations") or [])
+    img.thumbnail((1600, 1600))
+    work = ctx.cfg.sessions_dir / f"{ctx.session.id}_files"
+    work.mkdir(parents=True, exist_ok=True)
+    name = f"figure_{int(time.time() * 1000) % 10**9}.png"
+    img.save(work / name)
+    buf = io.BytesIO()
+    small = img.copy()
+    small.thumbnail((1100, 1100))
+    small.save(buf, "PNG")
+    blocks = [{"type": "text", "text": f"Figure shown to the learner{': ' + args['caption'] if args.get('caption') else ''}. Here's what they see:"},
+              {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": base64.b64encode(buf.getvalue()).decode()}}]
+    return ToolResult(blocks, summary=args.get("caption", "figure")[:60], images=[f"/files/{ctx.session.id}/{name}"])
+
+
+# --------------------------------------------------------------------------- flashcards
+def t_cards(args, ctx: ToolContext) -> ToolResult:
+    from ..flashcards import Flashcards
+
+    fc = Flashcards.shared(ctx.cfg.data_dir / "flashcards.json")
+    made, dup = 0, 0
+    for c in args.get("cards") or []:
+        try:
+            _, new = fc.add(c.get("front", ""), c.get("back", ""), ctx.session.course, c.get("concept", ""), c.get("fact", ""))
+        except ValueError:
+            continue
+        made += new
+        dup += not new
+    fc.save()
+    st = fc.stats()
+    return ToolResult(f"Added {made} card(s) ({dup} already existed). {st['due']} due now; the learner reviews them in 🃏 Flashcards.",
+                      summary=f"+{made} flashcards", state_changed=True)
+
+
+TOOLS = [
+    Tool(
+        "ask_question",
+        "Ask the learner a question as an interactive CARD (preferred over asking in prose for probes and checks): "
+        "kind choice (options), number (with unit), or free text. By default it includes a box for their reasoning "
+        "(the best evidence of how they think) and, for probes/checks, a 1–5 confidence rating. For choice/number questions, "
+        "give the correct answer (hidden from them) and the card is auto-checked. Pass the plan node and role so the map moves. "
+        "After calling it, END YOUR TURN: the answer arrives as their next message.",
+        obj(
+            {
+                "prompt": {"type": "string", "description": "the question (markdown + LaTeX)"},
+                "kind": {"type": "string", "enum": list(QKINDS)},
+                "options": {"type": "array", "items": {"type": "object", "properties": {"id": {"type": "string"}, "text": {"type": "string"}}, "required": ["text"]}},
+                "correct": {"type": "string", "description": "option id or number; hidden from the learner"},
+                "tolerance": {"type": "number", "description": "for number questions (default 2%)"},
+                "unit": {"type": "string"},
+                "role": {"type": "string", "enum": list(QROLES)},
+                "node": {"type": "string", "description": "plan node this question is about"},
+                "ask_thinking": {"type": "boolean", "default": True},
+                "ask_confidence": {"type": "boolean"},
+            },
+            ["prompt", "kind"],
+        ),
+        t_ask,
+        label="Question",
+    ),
+    Tool(
+        "ask_code",
+        "Give the learner a CODING question (Python) with an in-app editor and a Run button. Write hidden tests as functions "
+        "named test_… that assert on what their code defines; pass a reference solution so the tests are checked first. "
+        "They can run it against the tests as often as they like, then submit. End your turn after calling it.",
+        obj(
+            {
+                "prompt": {"type": "string"},
+                "starter_code": {"type": "string"},
+                "tests": {"type": "string", "description": "python defining test_* functions; hidden from the learner"},
+                "reference": {"type": "string", "description": "your solution, used to validate the tests (never shown)"},
+                "node": {"type": "string"},
+                "role": {"type": "string", "enum": list(QROLES)},
+            },
+            ["prompt"],
+        ),
+        t_ask_code,
+        label="Coding question",
+    ),
+    Tool(
+        "show_demo",
+        "Show an INTERACTIVE demonstration in the chat: a small self-contained HTML/JS page (sliders, buttons, canvas or "
+        "SVG animation) that runs sandboxed in the learner's browser, e.g. a slider for damping that redraws a step response, "
+        "or a draggable pole on the s-plane. No network or external scripts: write plain JS. Keep it focused on one idea, label "
+        "the controls, and ask them to predict before they play.",
+        obj({"title": {"type": "string"}, "html": {"type": "string"}, "height": {"type": "integer", "default": 420}}, ["title", "html"]),
+        t_demo,
+        label="Interactive demo",
+    ),
+    Tool(
+        "show_figure",
+        "Show a figure from the learner's own material, optionally cropped and annotated: a PDF page (lecture slide, "
+        "textbook figure) or an image (their homework photo, a board photo, a plot you made). source: a course file "
+        "('materials/lec3.pdf', or '<course>/materials/x.pdf') or 'session:<file>' for attachments/plots in this session. "
+        "crop and annotation coordinates are fractions 0–1 (of the page, then of the crop). Annotations: arrow (x,y→x2,y2), "
+        "box, circle, highlight (x,y,x2,y2), each with optional text label and color (red, blue, green, orange, purple, teal). "
+        "You see the result too: check the marks land where you meant.",
+        obj(
+            {
+                "source": {"type": "string"},
+                "page": {"type": "integer"},
+                "crop": {"type": "array", "items": {"type": "number"}, "description": "[x0, y0, x1, y1] fractions"},
+                "annotations": {"type": "array", "items": {"type": "object"}},
+                "caption": {"type": "string"},
+            },
+            ["source"],
+        ),
+        t_figure,
+        label="Figure",
+    ),
+    Tool(
+        "add_flashcards",
+        "Add spaced-repetition flashcards for the learner (reviewed in the 🃏 view). One idea per card; the front is a "
+        "question that requires recall or reasoning (not recognition); the back is short and exact. Link each to its concept.",
+        obj(
+            {
+                "cards": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {"front": {"type": "string"}, "back": {"type": "string"}, "concept": {"type": "string"}, "fact": {"type": "string"}},
+                        "required": ["front", "back"],
+                    },
+                }
+            },
+            ["cards"],
+        ),
+        t_cards,
+        label="Making flashcards",
+    ),
+]

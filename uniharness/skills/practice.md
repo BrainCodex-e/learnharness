@@ -8,6 +8,7 @@ description: Exam-style problems in your lecturer's style with verified answers,
 Practice is different from teaching: the learner must recognise *which* idea a problem needs without being told. Don't name the technique in the problem statement unless the exam would.
 
 ## Choosing problems
+- If the learner picked specific memory nodes (a message listing node ids from the 🧠 view), every problem must draw on those: mix them, combine two in one problem, and cover each at least once.
 - Topic given → problems on it. No topic → pick from the learner model and brain: due reviews and shaky concepts first, mixed with one they're solid on (interleaving beats blocking). Problems that need ideas from two topics (or two courses) are the best practice.
 - Match the course: `search_materials` for homework/past exams and mirror their style, notation and difficulty. Use conventions.md notation.
 - Vary surface details so they can't pattern-match from the last problem.

@@ -144,6 +144,54 @@ textarea{width:100%;border:none;outline:none;resize:none;background:transparent;
 .starters button{border:1px solid var(--line);background:var(--panel);border-radius:99px;padding:7px 14px;font-size:14px}
 .starters button:hover{border-color:var(--accent);color:var(--accent)}
 
+/* ---------- question cards, code, demos ---------- */
+.qcard{border:1.5px solid var(--accent);border-radius:14px;padding:12px 14px;margin:12px 0;background:var(--panel)}
+.qcard .qhead{font-size:12px;color:var(--accent);font-weight:600;letter-spacing:.04em;text-transform:uppercase;margin-bottom:4px}
+.qcard .qprompt{font-size:16px;margin:4px 0 10px}
+.qopts{display:grid;gap:6px;margin:8px 0}
+.qopt{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:10px;padding:8px 11px;cursor:pointer;background:var(--bg);text-align:left;font:inherit;color:inherit}
+.qopt:hover{border-color:var(--accent)}
+.qopt.sel{border-color:var(--accent);background:var(--accent-soft)}
+.qopt.right{border-color:var(--good);background:color-mix(in srgb, var(--good) 14%, var(--panel))}
+.qopt.wrong{border-color:var(--bad);background:color-mix(in srgb, var(--bad) 10%, var(--panel))}
+.qopt b{min-width:18px}
+.qcard textarea,.qcard input[type=text],.qcard input[type=number]{width:100%;border:1px solid var(--line);border-radius:10px;padding:8px 10px;font:inherit;background:var(--bg);color:var(--ink);resize:vertical}
+.qcard textarea.code{font-family:var(--mono);font-size:13.5px;min-height:150px;tab-size:4;white-space:pre}
+.qlabel{font-size:12.5px;color:var(--muted);margin:10px 0 4px;display:flex;justify-content:space-between;align-items:center}
+.qconf{display:flex;gap:5px;flex-wrap:wrap}
+.qconf button{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:4px 10px;font-size:13px}
+.qconf button.sel{background:var(--accent);color:#fff;border-color:var(--accent)}
+.qfoot{display:flex;gap:8px;justify-content:flex-end;align-items:center;margin-top:10px;flex-wrap:wrap}
+.qdone{opacity:.85}
+.qverdict{font-size:13px;font-weight:600}
+.qrun{font-family:var(--mono);font-size:12.5px;background:var(--bg);border-radius:10px;padding:8px 10px;margin-top:8px;white-space:pre-wrap;max-height:220px;overflow:auto}
+.democard{border:1px solid var(--line);border-radius:14px;overflow:hidden;margin:12px 0;background:var(--panel)}
+.democard .dt{display:flex;justify-content:space-between;align-items:center;padding:7px 12px;font-size:13.5px;border-bottom:1px solid var(--line)}
+.democard iframe{width:100%;border:0;background:#fff;display:block;resize:vertical}
+.micbtn.on{color:var(--bad);animation:brainpulse 1.2s infinite}
+
+/* ---------- side questions, drawing, flashcards ---------- */
+#sidePanel{position:fixed;right:18px;bottom:96px;width:min(380px,92vw);max-height:60vh;display:none;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 40px rgba(0,0,0,.18);z-index:30}
+body.sideopen #sidePanel{display:flex}
+#sidePanel .sh{display:flex;justify-content:space-between;align-items:center;padding:9px 12px;border-bottom:1px solid var(--line);font-weight:600;font-size:14px}
+#sideList{overflow-y:auto;padding:10px 12px;display:flex;flex-direction:column;gap:10px;font-size:14px}
+#sideList .sq{font-weight:600}
+#sideList .sa{background:var(--bg);border-radius:10px;padding:7px 10px}
+#sidePanel .sin{display:flex;gap:6px;padding:9px;border-top:1px solid var(--line)}
+#sidePanel .sin input{flex:1;border:1px solid var(--line);border-radius:9px;padding:7px 9px;font:inherit;background:var(--bg);color:var(--ink)}
+#askAside{position:absolute;z-index:31;display:none}
+#drawDlg{width:min(860px,96vw)}
+#drawCanvas{width:100%;height:min(60vh,520px);border:1px solid var(--line);border-radius:10px;background:#fff;touch-action:none;cursor:crosshair;display:block}
+.drawbar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:8px 0}
+.swatch{width:22px;height:22px;border-radius:50%;border:2px solid var(--line);cursor:pointer}
+.swatch.sel{border-color:var(--ink)}
+#fcDlg{width:min(640px,94vw)}
+.fcard{min-height:180px;border:1px solid var(--line);border-radius:14px;padding:18px;margin:10px 0;font-size:17px;background:var(--bg)}
+.fcard .back{border-top:1px dashed var(--line);margin-top:14px;padding-top:12px}
+.fcgrades{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.fcgrades button small{display:block;color:var(--muted);font-size:11px}
+.pracbar{position:absolute;right:14px;top:120px;z-index:4;display:none}
+
 /* ---------- plan map ---------- */
 .mainwrap{display:grid;grid-template-columns:1fr;min-height:0;flex:1}
 body.planopen .mainwrap{grid-template-columns:minmax(0,1fr) 400px}
@@ -288,6 +336,8 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-
       <span class="badge course" id="courseBadge" hidden></span>
       <span class="badge probe" id="probeBadge" hidden>🔍 measuring what you know</span>
       <button class="badge" id="modeBadge" hidden title="Click to leave this mode"></button>
+      <button class="btn" id="fcBtn" title="Flashcards due for review">🃏 <span id="fcCount">0</span></button>
+      <button class="btn" id="sideBtn" title="Ask a quick side question without derailing the lesson">💬 Aside</button>
       <button class="btn" id="planBtn" hidden title="Your learning plan map">🗺 <span id="planCount"></span></button>
       <button class="btn" id="agentBtn" title="Which agent runs your tutor">🤖 <span id="agentName">agent</span></button>
       <button class="btn" id="brainBtn" title="Your knowledge brain (Ctrl+B)">🧠 <span id="brainCount">0</span></button>
@@ -303,7 +353,7 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-
         <div class="atts" id="atts"></div>
         <textarea id="input" rows="1" placeholder="Ask anything, or type / for modes…  (drop or paste photos & PDFs)"></textarea>
         <div class="crow">
-          <span><button class="iconbtn" id="attachBtn" title="Attach photo / PDF">📎</button><input type="file" id="fileInput" multiple hidden accept="image/*,.pdf,.txt,.md,.py,.m,.csv,.tex"></span>
+          <span><button class="iconbtn" id="attachBtn" title="Attach photo / PDF">📎</button><button class="iconbtn" id="drawBtn" title="Draw a sketch, circuit or diagram">🖊</button><button class="iconbtn micbtn" id="micBtn" title="Dictate (click to start/stop)">🎤</button><button class="iconbtn" id="langBtn" title="Dictation language" style="font-size:12px">EN</button><input type="file" id="fileInput" multiple hidden accept="image/*,.pdf,.txt,.md,.py,.m,.csv,.tex"></span>
           <span class="hint" id="hint">Enter to send · Shift+Enter new line</span>
           <button class="send" id="sendBtn">Send</button>
         </div>
@@ -326,6 +376,7 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-
         <svg id="bsvg"></svg>
         <div id="b3d"></div>
         <div id="bFire" class="bfire"></div>
+        <button class="btn primary pracbar" id="pracBar"></button>
         <div class="bempty" id="bEmpty" hidden></div>
         <div class="blegend"><span><b style="color:var(--good)">●</b> solid</span><span><b style="color:var(--accent)">●</b> learning</span><span><b style="color:var(--warn)">●</b> shaky</span><span><b style="color:var(--faint)">●</b> untested</span><span>● fact · ■ concept · ▲ mistake · ◆ lesson · ▪ source · ★ deadline · ⬡ course</span><span>◎ in 2+ courses</span></div>
       </div>
@@ -334,6 +385,24 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-
   </main>
 </div>
 <div class="drop" id="drop">Drop files to attach</div>
+
+<div id="sidePanel"><div class="sh"><span>💬 Side questions <span class="muted" style="font-weight:400">· outside the lesson</span></span><button class="iconbtn" id="sideClose">✕</button></div>
+  <div id="sideList"></div>
+  <div class="sin"><input id="sideInput" placeholder="Quick question… (doesn't derail the lesson)"><button class="btn primary" id="sideSend">Ask</button></div></div>
+<button class="btn" id="askAside">💬 Ask aside</button>
+
+<dialog id="drawDlg">
+  <b>Sketch</b> <span class="muted">· circuits, diagrams, handwritten math. Attached to your next message as an image.</span>
+  <div class="drawbar" id="drawBar"></div>
+  <canvas id="drawCanvas"></canvas>
+  <div class="row"><button class="btn" id="drawCancel">Cancel</button><button class="btn primary" id="drawAttach">Attach sketch</button></div>
+</dialog>
+
+<dialog id="fcDlg">
+  <div style="display:flex;justify-content:space-between;align-items:center"><b>🃏 Flashcards</b><span class="muted" id="fcInfo"></span></div>
+  <div id="fcBody"></div>
+  <div class="row"><span class="muted" style="margin-right:auto;font-size:12px">Space: show · 1–4: grade</span><button class="btn" id="fcClose">Close</button></div>
+</dialog>
 
 <dialog id="agentDlg">
   <b>Which agent runs your tutor?</b> <span class="muted">· the teaching system, brain and tools stay the same</span>
@@ -417,7 +486,7 @@ function scrollDown(force){
 function userBubble(text, nAtt){
   const d = document.createElement("div");
   d.className = "msg user" + (text.startsWith("/") || text.startsWith("[Switched to") ? " cmd" : "");
-  d.textContent = text.replace(/^\[Switched to ([\w-]+) mode\]\s*(Start this mode:.*)?/, "→ $1 mode ");
+  d.textContent = text.replace(/^\[Switched to ([\w-]+) mode\]\s*(Start this mode:.*)?/, "→ $1 mode ").replace(/^\[Answer to (q\d+)\]\s*/, "✍ ");
   if (nAtt) { const a = document.createElement("div"); a.className = "att"; a.textContent = `📎 ${nAtt} attachment${nAtt>1?"s":""}`; d.appendChild(a); }
   $("#thread").appendChild(d);
   return d;
@@ -443,6 +512,8 @@ function planCardEl(p){
   c.appendChild(b); return c;
 }
 function placeTool(bubble, before, p){ // quiet tools collect into one muted row
+  if (p.question && !p.pending){ const c = questionCard(p.question); before ? bubble.insertBefore(c, before) : bubble.appendChild(c); return c; }
+  if (p.demo && !p.pending){ const c = demoCard(p.demo); before ? bubble.insertBefore(c, before) : bubble.appendChild(c); return c; }
   if (p.name === "plan_init" && !p.pending && p.ok !== false){ const c = planCardEl(p); before ? bubble.insertBefore(c, before) : bubble.appendChild(c); return c; }
   if (p.card){ const c = cardEl(p.card); before ? bubble.insertBefore(c, before) : bubble.appendChild(c); return c; }
   if (QUIET.has(p.name)){
@@ -509,6 +580,8 @@ function applyState(st){
   $("#brainCount").textContent = (st.brain && st.brain.nodes) || 0;
   if (st.agent) $("#agentName").textContent = st.agent;
   if (st.recall) onRecall(st.recall);
+  if (st.flashcards) $("#fcCount").textContent = st.flashcards.due;
+  if (document.body.classList.contains("sideopen")) renderSide(st.side);
   const lk = st.session_knowledge || [];
   $("#learnedSec").hidden = !lk.length;
   $("#learnedList").innerHTML = lk.slice().reverse().map(n => `<li data-id="${n.id}">${renderMd(n.statement).replace(/^<p>|<\/p>\s*$/g, "")}</li>`).join("");
@@ -572,11 +645,11 @@ async function loadHistory(){
   document.querySelectorAll("#hist li").forEach(li => li.onclick = () => openSession(li.dataset.id));
 }
 async function loadSkills(){
-  const ORDER = ["teach-me","practice","grill-me","verify","quick","unstuck","research","explain-lecture","exam-plan","feynman","intuition","cheatsheet"];
+  const ORDER = ["teach-me","practice","grill-me","verify","quick","unstuck","research","explain-lecture","exam-plan","flashcards","feynman","intuition","cheatsheet"];
   state.skills = (await (await fetch("/api/skills")).json()).sort((a, b) => {
     const ia = ORDER.indexOf(a.name), ib = ORDER.indexOf(b.name);
     return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.name.localeCompare(b.name); });
-  const icons = {"research":"🌐","teach-me":"📖","grill-me":"🔥","practice":"🏋️","verify":"✅","explain-lecture":"🎓","exam-plan":"📅","quick":"⚡","feynman":"🗣️","unstuck":"🪜","cheatsheet":"📝","intuition":"💡"};
+  const icons = {"flashcards":"🃏","research":"🌐","teach-me":"📖","grill-me":"🔥","practice":"🏋️","verify":"✅","explain-lecture":"🎓","exam-plan":"📅","quick":"⚡","feynman":"🗣️","unstuck":"🪜","cheatsheet":"📝","intuition":"💡"};
   $("#modes").innerHTML = state.skills.map(s =>
     `<button class="mode" data-name="${s.name}" data-cmd="${s.command}" title="${esc(s.description)}">${icons[s.name] || "✨"} ${esc(s.name.replace(/-/g," "))}<small>/${s.command}</small></button>`).join("");
   document.querySelectorAll(".mode").forEach(b => b.onclick = () => {
@@ -601,21 +674,22 @@ async function newSession(){
 }
 
 /* ---------------- sending ---------------- */
-async function send(textOverride){
+async function send(textOverride, opts = {}){
   if (state.busy) return;
   const text = (textOverride ?? $("#input").value).trim();
-  const files = textOverride ? [] : state.files;
-  if (!text && !files.length) return;
+  const files = textOverride != null ? [] : state.files;
+  if (!text && !files.length && !opts.answer) return;
   state.busy = true; userScrolled = false; $("#sendBtn").disabled = true; hideMenu();
-  if (!textOverride){ $("#input").value = ""; autosize(); }
+  if (textOverride == null){ $("#input").value = ""; autosize(); }
   state.files = []; renderAtts();
   const empty = $("#thread .empty"); if (empty) empty.remove();
-  userBubble(text, files.length);
+  userBubble(opts.label || text, files.length);
   const bubble = aiBubble();
   const typing = document.createElement("div"); typing.className = "typing"; typing.innerHTML = "<i></i><i></i><i></i>"; bubble.appendChild(typing);
   scrollDown(true);
 
   const fd = new FormData(); fd.append("text", text); files.forEach(f => fd.append("files", f));
+  if (opts.answer) fd.append("answer", JSON.stringify(opts.answer));
   let cur = null, buf = "", raf = 0; const chips = {};
   const flush = () => { raf = 0; if (cur){ cur.innerHTML = renderMd(buf); dirFix(cur); } scrollDown(); };
   const textEl = () => { if (!cur){ cur = document.createElement("div"); cur.className = "md"; buf = ""; bubble.insertBefore(cur, typing); } return cur; };
@@ -636,7 +710,7 @@ async function send(textOverride){
           const c = placeTool(bubble, typing, { ...ev, pending:true }); chips[ev.id] = { el:c, ev }; scrollDown();
         } else if (ev.type === "tool_end"){
           const c = chips[ev.id];
-          if (c){ const p = { ...c.ev, ...ev, pending:false }; const n = (p.name === "plan_init" && p.ok) ? planCardEl(p) : p.card ? cardEl(p.card) : QUIET.has(p.name) ? quietTag(p) : toolChip(p); c.el.replaceWith(n); c.el = n; }
+          if (c){ const p = { ...c.ev, ...ev, pending:false }; const n = (p.question && p.ok) ? questionCard(p.question) : (p.demo && p.ok) ? demoCard(p.demo) : (p.name === "plan_init" && p.ok) ? planCardEl(p) : p.card ? cardEl(p.card) : QUIET.has(p.name) ? quietTag(p) : toolChip(p); c.el.replaceWith(n); c.el = n; }
           scrollDown();
         } else if (ev.type === "state") applyState(ev.state);
         else if (ev.type === "error"){ const e = document.createElement("div"); e.className = "errbox"; e.textContent = ev.message; bubble.insertBefore(e, typing); }
@@ -740,7 +814,7 @@ $("#profileSave").onclick = async () => {
 };
 
 /* ---------------- memory view (the brain: one graph of all memory) ---------------- */
-const B = { sim:null, data:null, focus:null, layers:new Set(["fact","concept","misconception","session","source","exam"]) };
+const B = { practice:new Map(), sim:null, data:null, focus:null, layers:new Set(["fact","concept","misconception","session","source","exam"]) };
 const LAYERS = [["fact","Facts"],["concept","Concepts"],["misconception","Mistakes"],["session","Lessons"],["source","Sources"],["exam","Deadlines"],["course","Courses"]];
 const MCOL = { solid:"var(--good)", learning:"var(--accent)", shaky:"var(--warn)" };
 const RANK = { shaky:0, learning:1, solid:2 };
@@ -850,6 +924,16 @@ function drawBrain2D(d){
       node.attr("transform", n => `translate(${n.x},${n.y})`);
     });
 }
+function renderPracBar(){
+  const b = $("#pracBar"), n = B.practice.size;
+  b.style.display = n ? "block" : "none"; b.textContent = `🏋️ Practise ${n} selected →`;
+  b.onclick = () => {
+    const list = [...B.practice].map(([id, t]) => `- [${id}] ${t}`).join("\n");
+    B.practice.clear(); renderPracBar(); closeBrain();
+    send(`/practice these from my memory:\n${list}`);
+  };
+}
+
 /* ---------------- 3D neural view ---------------- */
 const G3 = { enabled: (localStorage.getItem("uh_3d") ?? "1") === "1", graph:null, loading:null, objs:new Map(), lastSeq:0, pendingFire:null, labels:[] };
 function webglOK(){ try { const c = document.createElement("canvas"); return !!(c.getContext("webgl2") || c.getContext("webgl")); } catch(e){ return false; } }
@@ -1057,6 +1141,7 @@ async function showNode(id){
     if (n.type === "fact" && ["because→","←because","from→","←taught"].includes(k)) continue;  // already shown above
     body += `<h5>${esc(LINK_NAMES[k] || k)}</h5>` + list.map(x => `<span class="lnk" data-id="${esc(x.id)}">${TICON[x.type] || ""} ${md(x.label).replace(/^<p>|<\/p>\s*$/g, "")}</span>`).join("");
   }
+  if (["fact","concept","misconception"].includes(n.type)) acts.push(["pset", B.practice.has(id) ? "✓ In practice set" : "＋ Practice set"]);
   $("#bDetail").innerHTML = head + body + (acts.length ? `<h5>Do something with it</h5><div style="display:flex;gap:6px;flex-wrap:wrap">${acts.map(([a, l]) => `<button class="btn" data-act="${a}">${l}</button>`).join("")}</div>` : "");
   $("#bDetail").querySelectorAll(".lnk").forEach(a => a.onclick = () => showNode(a.dataset.id));
   $("#bDetail").querySelectorAll("[data-sess]").forEach(a => a.onclick = () => { closeBrain(); openSession(a.dataset.sess); });
@@ -1064,6 +1149,7 @@ async function showNode(id){
     const a = b.dataset.act;
     if (a === "del"){ if (confirm("Remove this fact from your memory?")){ await fetch(`/api/brain/node/${n.brain_id}`, { method:"DELETE" }); B.focus = null; loadBrain(); } return; }
     if (a === "open"){ closeBrain(); openSession(id.slice(8)); return; }
+    if (a === "pset"){ B.practice.has(id) ? B.practice.delete(id) : B.practice.set(id, (n.text || n.label).slice(0, 140)); renderPracBar(); showNode(id); return; }
     closeBrain();
     const L = n.label;
     ({ teach:() => setInput(`/teach ${plain}`), grill:() => setInput(`/grill ${n.type === "concept" ? L : plain}`), practice:() => send(`/practice ${L}`),
@@ -1092,6 +1178,178 @@ $("#bImport").onclick = async () => {
   poll();
 };
 window.addEventListener("resize", () => { if (document.body.classList.contains("brain") && B.data) drawBrain(B.data); });
+
+/* ---------------- question cards ---------------- */
+const ROLE = { probe:"Where are you?", predict:"Predict first", check:"Check", review:"Review" };
+function questionCard(q){
+  const c = document.createElement("div"); c.className = "qcard" + (q.answer ? " qdone" : "");
+  const A = q.answer || {}; let sel = A.choice ?? null, conf = A.confidence ?? null;
+  const head = q.kind === "code" ? "💻 Coding question" : (ROLE[q.role] || "Question");
+  let html = `<div class="qhead">${head}</div><div class="qprompt md">${renderMd(q.prompt)}</div>`;
+  if (q.kind === "choice") html += `<div class="qopts">${q.options.map(o => `<button class="qopt" data-id="${esc(o.id)}"><b>${esc(o.id)}</b><span class="md">${renderMd(o.text).replace(/^<p>|<\/p>\s*$/g, "")}</span></button>`).join("")}</div>`;
+  if (q.kind === "free") html += `<textarea class="qtext" rows="3" placeholder="Your answer…">${esc(A.text || "")}</textarea>`;
+  if (q.kind === "number") html += `<div style="display:flex;gap:8px;align-items:center"><input type="text" inputmode="decimal" class="qnum" placeholder="number" value="${esc(A.number ?? "")}" style="max-width:220px"><span class="muted">${esc(q.unit || "")}</span></div>`;
+  if (q.kind === "code") html += `<textarea class="code qcode" spellcheck="false">${esc(A.code ?? q.starter ?? "")}</textarea><div class="qrun" hidden></div>`;
+  if (q.thinking && q.kind !== "code") html += `<div class="qlabel"><span>Your reasoning <span class="muted">(messy is fine: this is what I learn the most from)</span></span><button class="iconbtn micbtn qmic" title="Dictate">🎤</button></div><textarea class="qthink" rows="3" placeholder="Why do you think so? What were you unsure about?">${esc(A.thinking || "")}</textarea>`;
+  if (q.confidence && q.kind !== "code") html += `<div class="qlabel">How sure are you?</div><div class="qconf">${[1,2,3,4,5].map(n => `<button data-c="${n}" class="${conf == n ? "sel" : ""}">${n}${n === 1 ? " · guess" : n === 5 ? " · certain" : ""}</button>`).join("")}</div>`;
+  const verdict = q.verdict ? `<span class="qverdict" style="color:${q.verdict === "correct" ? "var(--good)" : "var(--bad)"}">${q.verdict === "correct" ? "✓ correct" : "✗ not quite"}</span>` : "";
+  html += `<div class="qfoot">${verdict}${q.kind === "code" ? `<button class="btn qrunbtn">▶ Run tests</button>` : ""}<button class="btn primary qsend" ${q.answer ? "disabled" : ""}>${q.answer ? "Answered" : "Submit"}</button></div>`;
+  c.innerHTML = html;
+  const opts = [...c.querySelectorAll(".qopt")];
+  const paint = () => opts.forEach(o => { o.classList.toggle("sel", o.dataset.id == sel);
+    if (q.answer && q.verdict && o.dataset.id == sel) o.classList.add(q.verdict === "correct" ? "right" : "wrong"); });
+  paint();
+  if (!q.answer){
+    opts.forEach(o => o.onclick = () => { sel = o.dataset.id; paint(); });
+    c.querySelectorAll(".qconf button").forEach(b => b.onclick = () => { conf = +b.dataset.c; c.querySelectorAll(".qconf button").forEach(x => x.classList.toggle("sel", x === b)); });
+    const mic = c.querySelector(".qmic"); if (mic) attachDictation(mic, c.querySelector(".qthink"));
+    const code = c.querySelector(".qcode");
+    if (code) code.addEventListener("keydown", e => { if (e.key === "Tab"){ e.preventDefault(); const st = code.selectionStart; code.setRangeText("    ", st, code.selectionEnd, "end"); } });
+    let lastRun = null;
+    const runBtn = c.querySelector(".qrunbtn");
+    if (runBtn) runBtn.onclick = async () => {
+      const out = c.querySelector(".qrun"); out.hidden = false; out.textContent = "Running…";
+      const r = await (await fetch(`/api/sessions/${state.sid}/code/${q.id}/run`, { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ code: code.value }) })).json();
+      lastRun = r;
+      out.textContent = r.error ? `⚠ ${r.error}` : `${r.passed}/${r.total} tests passed ${r.passed === r.total && r.total ? "✓" : ""}\n${(r.failures || []).map(f => "✗ " + f).join("\n")}${r.stdout ? "\n--- output ---\n" + r.stdout : ""}`;
+    };
+    c.querySelector(".qsend").onclick = () => {
+      const ans = { qid: q.id };
+      if (q.kind === "choice"){ if (sel == null) return flashMsg(c, "Pick an option first"); ans.choice = sel; }
+      if (q.kind === "free"){ ans.text = c.querySelector(".qtext").value.trim(); if (!ans.text) return flashMsg(c, "Write an answer first"); }
+      if (q.kind === "number"){ ans.number = c.querySelector(".qnum").value.trim(); if (!ans.number) return flashMsg(c, "Enter a number"); }
+      if (q.kind === "code"){ ans.code = code.value; ans.run = lastRun; }
+      const th = c.querySelector(".qthink"); if (th && th.value.trim()) ans.thinking = th.value.trim();
+      if (conf) ans.confidence = conf;
+      q.answer = ans; c.querySelectorAll("button,textarea,input").forEach(x => x.disabled = true); c.classList.add("qdone");
+      c.querySelector(".qsend").textContent = "Answered";
+      const label = q.kind === "choice" ? `${sel}) ${(q.options.find(o => o.id == sel) || {}).text || ""}` : q.kind === "code" ? "submitted my code" : (ans.text || ans.number);
+      send("", { answer: ans, label: `✍ ${label}${ans.confidence ? ` · confidence ${ans.confidence}/5` : ""}` });
+    };
+  } else c.querySelectorAll("textarea,input,.qopt,.qconf button").forEach(x => x.disabled = true);
+  return c;
+}
+function flashMsg(c, m){ const f = c.querySelector(".qfoot"); const s = document.createElement("span"); s.className = "muted"; s.textContent = m; f.prepend(s); setTimeout(() => s.remove(), 2200); }
+function demoCard(d){
+  const c = document.createElement("div"); c.className = "democard";
+  c.innerHTML = `<div class="dt"><span>🧪 ${esc(d.title)}</span><a href="${esc(d.url)}" target="_blank" rel="noopener" class="muted" style="font-size:12.5px">open full size ↗</a></div>`;
+  const f = document.createElement("iframe"); f.setAttribute("sandbox", "allow-scripts"); f.src = d.url; f.style.height = (d.height || 420) + "px"; f.loading = "lazy";
+  c.appendChild(f); return c;
+}
+
+/* ---------------- dictation (browser speech recognition) ---------------- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let dictLang = localStorage.getItem("uh_dict_lang") || "en-US";
+function attachDictation(btn, target){
+  if (!SR){ btn.hidden = true; return; }
+  let rec = null;
+  btn.onclick = e => {
+    e.preventDefault();
+    if (rec){ rec.stop(); return; }
+    rec = new SR(); rec.lang = dictLang; rec.continuous = true; rec.interimResults = true;
+    const base = target.value ? target.value.replace(/\s*$/, " ") : "";
+    let finalText = "";
+    rec.onresult = ev => { let interim = ""; for (let i = ev.resultIndex; i < ev.results.length; i++){ const r = ev.results[i];
+      if (r.isFinal) finalText += r[0].transcript; else interim += r[0].transcript; }
+      target.value = base + finalText + interim; target.dispatchEvent(new Event("input")); };
+    rec.onend = () => { rec = null; btn.classList.remove("on"); };
+    rec.onerror = () => { rec = null; btn.classList.remove("on"); };
+    btn.classList.add("on"); rec.start();
+  };
+}
+attachDictation($("#micBtn"), $("#input"));
+$("#langBtn").textContent = dictLang.startsWith("he") ? "HE" : "EN";
+if (!SR) $("#langBtn").hidden = true;
+$("#langBtn").onclick = () => { dictLang = dictLang.startsWith("he") ? "en-US" : "he-IL"; localStorage.setItem("uh_dict_lang", dictLang); $("#langBtn").textContent = dictLang.startsWith("he") ? "HE" : "EN"; };
+
+/* ---------------- side questions ---------------- */
+function renderSide(list){
+  $("#sideList").innerHTML = (list || []).length ? list.map(x => `<div><div class="sq">${esc(x.q)}</div><div class="sa md">${renderMd(x.a)}</div></div>`).join("")
+    : `<div class="muted">Ask anything here without derailing the lesson: a forgotten definition, a "wait, what's that symbol?", a curious tangent.</div>`;
+  $("#sideList").scrollTop = 1e9;
+}
+async function askSide(q){
+  if (!q || !state.sid) return;
+  document.body.classList.add("sideopen");
+  $("#sideList").insertAdjacentHTML("beforeend", `<div><div class="sq">${esc(q)}</div><div class="sa muted">thinking…</div></div>`); $("#sideList").scrollTop = 1e9;
+  const r = await fetch(`/api/sessions/${state.sid}/side`, { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ question:q }) });
+  const d = await r.json(); if (r.ok) renderSide(d.side); else $("#sideList").lastElementChild.querySelector(".sa").textContent = "⚠ " + (d.detail || "failed");
+}
+$("#sideBtn").onclick = () => { document.body.classList.toggle("sideopen"); renderSide((state.st || {}).side); $("#sideInput").focus(); };
+$("#sideClose").onclick = () => document.body.classList.remove("sideopen");
+$("#sideSend").onclick = () => { const v = $("#sideInput").value.trim(); $("#sideInput").value = ""; askSide(v); };
+$("#sideInput").addEventListener("keydown", e => { if (e.key === "Enter"){ e.preventDefault(); $("#sideSend").click(); } });
+document.addEventListener("mouseup", e => {   // select text in the lesson -> ask aside about it
+  const b = $("#askAside"); if (e.target === b) return;
+  const sel = window.getSelection(), t = sel && sel.toString().trim();
+  if (t && t.length > 2 && t.length < 400 && $("#thread").contains(sel.anchorNode)){
+    const r = sel.getRangeAt(0).getBoundingClientRect(); b.style.display = "block"; b.style.left = (r.left + window.scrollX) + "px"; b.style.top = (r.bottom + window.scrollY + 6) + "px";
+    b.onclick = () => { b.style.display = "none"; askSide(`About "${t}": explain briefly.`); };
+  } else b.style.display = "none";
+});
+
+/* ---------------- drawing pad ---------------- */
+const DRAW = { color:"#111827", size:3, erase:false, strokes:[], cur:null };
+function drawSetup(){
+  const bar = $("#drawBar");
+  bar.innerHTML = ["#111827","#2563eb","#dc2626","#16a34a","#ea580c"].map(c => `<span class="swatch ${c === DRAW.color && !DRAW.erase ? "sel" : ""}" data-c="${c}" style="background:${c}"></span>`).join("")
+    + `<select id="drawSize"><option value="2">thin</option><option value="3" selected>pen</option><option value="7">marker</option></select>`
+    + `<button class="btn" id="drawErase">${DRAW.erase ? "✎ Pen" : "⌫ Eraser"}</button><button class="btn" id="drawUndo">↶ Undo</button><button class="btn" id="drawClear">Clear</button>`;
+  bar.querySelectorAll(".swatch").forEach(sw => sw.onclick = () => { DRAW.color = sw.dataset.c; DRAW.erase = false; drawSetup(); });
+  $("#drawSize").value = String(DRAW.size); $("#drawSize").onchange = e => DRAW.size = +e.target.value;
+  $("#drawErase").onclick = () => { DRAW.erase = !DRAW.erase; drawSetup(); };
+  $("#drawUndo").onclick = () => { DRAW.strokes.pop(); drawRedraw(); };
+  $("#drawClear").onclick = () => { DRAW.strokes = []; drawRedraw(); };
+}
+function drawRedraw(){
+  const cv = $("#drawCanvas"), x = cv.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, cv.width, cv.height);
+  x.lineCap = x.lineJoin = "round";
+  for (const s of DRAW.strokes){ x.strokeStyle = s.erase ? "#fff" : s.color; x.lineWidth = s.erase ? s.size * 6 : s.size; x.beginPath();
+    s.pts.forEach((p, i) => i ? x.lineTo(p[0], p[1]) : x.moveTo(p[0], p[1])); if (s.pts.length === 1) x.lineTo(s.pts[0][0] + .1, s.pts[0][1]); x.stroke(); }
+}
+function openDraw(){
+  const d = $("#drawDlg"); d.showModal(); const cv = $("#drawCanvas"), dpr = window.devicePixelRatio || 1;
+  cv.width = cv.clientWidth * dpr; cv.height = cv.clientHeight * dpr; cv.getContext("2d").setTransform(1,0,0,1,0,0);
+  DRAW.scale = dpr; DRAW.strokes = DRAW.strokes || []; drawSetup(); drawRedraw();
+  const pos = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * dpr, (e.clientY - r.top) * dpr]; };
+  cv.onpointerdown = e => { cv.setPointerCapture(e.pointerId); DRAW.cur = { color:DRAW.color, size:DRAW.size * dpr, erase:DRAW.erase, pts:[pos(e)] }; DRAW.strokes.push(DRAW.cur); drawRedraw(); };
+  cv.onpointermove = e => { if (!DRAW.cur) return; DRAW.cur.pts.push(pos(e)); drawRedraw(); };
+  cv.onpointerup = cv.onpointercancel = () => DRAW.cur = null;
+}
+$("#drawBtn").onclick = openDraw;
+$("#drawCancel").onclick = () => $("#drawDlg").close();
+$("#drawAttach").onclick = () => $("#drawCanvas").toBlob(b => { addFiles([new File([b], `sketch_${Date.now() % 100000}.png`, { type:"image/png" })]); DRAW.strokes = []; $("#drawDlg").close(); }, "image/png");
+
+/* ---------------- flashcards ---------------- */
+const FC = { cards:[], i:0, shown:false };
+async function openFlashcards(){
+  const d = await (await fetch("/api/flashcards")).json();
+  FC.cards = d.cards; FC.i = 0; FC.shown = false; renderFC(d.stats); $("#fcDlg").showModal();
+}
+function renderFC(stats){
+  const c = FC.cards[FC.i];
+  $("#fcInfo").textContent = stats ? `${stats.due} due · ${stats.total} cards` : `${FC.cards.length - FC.i} left`;
+  if (!c){ $("#fcBody").innerHTML = `<div class="fcard" style="text-align:center"><div style="font-size:40px">🎉</div><p>Nothing due right now.</p><p class="muted">Ask the tutor for <b>/flashcards</b> to make cards from what you've learned.</p></div>`; return; }
+  $("#fcBody").innerHTML = `<div class="fcard"><div class="md">${renderMd(c.front)}</div>${FC.shown ? `<div class="back md">${renderMd(c.back)}</div>` : ""}</div>
+    ${FC.shown ? `<div class="fcgrades">${[["again","Again","&lt;10 min"],["hard","Hard",""],["good","Good",""],["easy","Easy",""]].map(([g, l, h], k) => `<button class="btn" data-g="${g}">${k + 1} · ${l}<small>${h}</small></button>`).join("")}</div>`
+      : `<button class="btn primary" id="fcShow" style="width:100%">Show answer (space)</button>`}
+    ${c.concept ? `<div class="muted" style="margin-top:8px;font-size:12.5px">#${esc(c.concept)}</div>` : ""}`;
+  if ($("#fcShow")) $("#fcShow").onclick = () => { FC.shown = true; renderFC(); };
+  $("#fcBody").querySelectorAll("[data-g]").forEach(b => b.onclick = () => gradeFC(b.dataset.g));
+}
+async function gradeFC(g){
+  const c = FC.cards[FC.i]; if (!c) return;
+  const r = await (await fetch(`/api/flashcards/${c.id}/grade`, { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ grade:g }) })).json();
+  if (g === "again") FC.cards.push(r.card);  // see it again this session
+  FC.i++; FC.shown = false; renderFC(); $("#fcCount").textContent = r.stats.due;
+}
+document.addEventListener("keydown", e => {
+  if (!$("#fcDlg").open) return;
+  if (e.key === " " && !FC.shown){ e.preventDefault(); FC.shown = true; renderFC(); }
+  else if (FC.shown && "1234".includes(e.key)) gradeFC(["again","hard","good","easy"][+e.key - 1]);
+});
+$("#fcBtn").onclick = openFlashcards;
+$("#fcClose").onclick = () => $("#fcDlg").close();
 
 /* ---------------- plan map ---------------- */
 const PM = { sel:null, seenVersion:null, userClosed:false };

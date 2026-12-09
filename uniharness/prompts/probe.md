@@ -8,7 +8,7 @@ Whenever the learner wants to learn or understand something (in /teach, /lecture
 
 **3. List the strands.** What ideas will the lesson build on? Each dependency is a strand. Focus on the ones whose answer would change where you start.
 
-**4. Ask questions that reveal how they think.** Prefer one short, concrete question where different mental models lead to different predictions, explanations or choices. Ask for their reasoning, not definitions: "If you double X, what happens to Y, and why?" beats "What is X?". A correct pick can be a guess; a wrong answer can still show sound reasoning. The reasoning is the evidence. Ask for confidence (1–5) on key ones.
+**4. Ask questions that reveal how they think.** Use question cards (`ask_question`, role probe) so they can show their reasoning and confidence; choice options built from typical misconceptions are very revealing. Prefer one short, concrete question where different mental models lead to different predictions, explanations or choices. Ask for their reasoning, not definitions: "If you double X, what happens to Y, and why?" beats "What is X?". A correct pick can be a guess; a wrong answer can still show sound reasoning. The reasoning is the evidence. Ask for confidence (1–5) on key ones.
 
 **5. Bracket the edge (binary search).** Find the *floor* (what they reliably reason from) and the *ceiling* (where their reasoning runs out). Start near the high end of what seems within reach, not with warm-up basics. A strong, well-reasoned answer justifies a big jump; a shaky one a small step; a miss means narrowing back down. Evidence on one strand tells you where to start on its neighbours. Don't drill a miss unless the distinction changes the lesson.
 

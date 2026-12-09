@@ -408,6 +408,53 @@ def chunk_text(text: str, size: int = 10000) -> list[str]:
     return out
 
 
+AUDIT_SCHEMA = {
+    "type": "object",
+    "properties": {"same": {"type": "array", "items": {"type": "object", "properties": {"key": {"type": "string"}, "node": {"type": "string"}}, "required": ["key", "node"]}}},
+    "required": ["same"],
+}
+
+AUDIT_SYSTEM = """You check a knowledge graph for duplicates. For each NEW proposition you get a few CANDIDATE existing nodes.
+Say a new proposition is the same as a candidate only if both state the same claim: same meaning, possibly worded or
+notated differently. A more specific, more general, partial, or merely related claim is NOT the same. When unsure, it's not."""
+
+
+def audit_identities(llm, brain: Brain, payload: dict, low: float = 0.42) -> int:
+    """Second opinion on near-duplicates the automatic merge (≥0.82 similarity) wouldn't catch. Returns merges made."""
+    from .search import similarity
+
+    pending = []
+    for p in payload.get("propositions") or []:
+        if p.get("same_as") in brain.nodes:
+            continue
+        cands = sorted(((similarity(p.get("statement", ""), n["statement"]), nid) for nid, n in brain.nodes.items()), reverse=True)[:3]
+        cands = [(s, nid) for s, nid in cands if low <= s < DUP_THRESHOLD]
+        hits = [h for h, _ in brain.search(p.get("statement", ""), k=3)]
+        ids = list(dict.fromkeys([nid for _, nid in cands] + hits))[:4]
+        if ids:
+            pending.append((p, ids))
+    if not pending:
+        return 0
+    lines = []
+    for p, ids in pending:
+        lines.append(f"NEW {p['key']}: {p['statement']}")
+        lines += [f"  candidate {i}: {brain.nodes[i]['statement']}" for i in ids]
+    try:
+        verdict = llm.structured(AUDIT_SYSTEM, "\n".join(lines), AUDIT_SCHEMA) or {}
+    except Exception:
+        return 0
+    allowed = {p["key"]: set(ids) for p, ids in pending}
+    merged = 0
+    for s in verdict.get("same") or []:
+        k, nid = s.get("key"), s.get("node")
+        if k in allowed and nid in allowed[k]:
+            for p in payload["propositions"]:
+                if p.get("key") == k:
+                    p["same_as"] = nid
+                    merged += 1
+    return merged
+
+
 def extract_into_brain(llm, brain: Brain, text: str, course: str | None, source: dict, subject_hint: str = "") -> dict:
     total = {"created": [], "reused": [], "chains": []}
     for chunk in chunk_text(text):
@@ -417,8 +464,9 @@ def extract_into_brain(llm, brain: Brain, text: str, course: str | None, source:
             (f"Subject/course: {subject_hint}\n\n" if subject_hint else "")
             + f"EXISTING NODES:\n{existing}\n\nTEXT:\n<<<\n{chunk}\n>>>\n\nExtract the knowledge graph."
         )
-        payload = llm.structured(EXTRACT_SYSTEM, prompt, EXTRACT_SCHEMA)
-        r = brain.merge(payload or {}, course, source)
+        payload = llm.structured(EXTRACT_SYSTEM, prompt, EXTRACT_SCHEMA) or {}
+        audit_identities(llm, brain, payload)
+        r = brain.merge(payload, course, source)
         for k in total:
             total[k] += r[k]
     return total

@@ -74,7 +74,7 @@ def test_plan_tools_flow_and_next_session(cfg):
     ])
     a = Agent(cfg, llm)
     list(a.send("/course Probability"))
-    evs = list(a.send("/teach characteristic functions"))
+    evs = list(a.send("I want to understand characteristic functions"))
     tool_res = a.session.messages[2]["content"][0]["content"]
     assert "NOT" not in tool_res and "confirm" in tool_res and "STOP" in tool_res
     st = [e for e in evs if e["type"] == "state"][-1]["state"]
@@ -104,3 +104,24 @@ def test_invalid_plan_is_reported_to_the_tutor(cfg):
     end = next(e for e in evs if e["type"] == "tool_end")
     assert not end["ok"] and a.session.plan is None
     assert "cycle" in str(llm.calls[1]["messages"][-1]["content"][0]["content"])
+
+
+def test_phase_rules_apply_to_every_agent(cfg):
+    llm = FakeLLM([
+        [{"type": "tool_use", "name": "plan_init", "input": {"goal": "g", "nodes": NODES, "edges": EDGES}}],
+        [{"type": "text", "text": "q?"}],
+    ])
+    a = Agent(cfg, llm)
+    list(a.send("/course Probability"))
+    evs = list(a.send("/teach characteristic functions"))  # starts in the probe
+    end = next(e for e in evs if e["type"] == "tool_end")
+    assert not end["ok"] and a.session.plan is None
+    assert "probe_done" in str(llm.calls[1]["messages"][-1]["content"][0]["content"])
+    # after the probe, a drawn but unapproved plan can't be taught from yet
+    a.session.phase = "teach"
+    from uniharness.plan import build_plan
+    a.session.plan = build_plan("g", "", NODES, EDGES)
+    assert "approved" in a._phase_block("plan_focus", {"node": "conv"})
+    assert a._phase_block("ask_question", {"role": "check"}) is None  # an off-map question is fine
+    a.session.plan["confirmed"] = True
+    assert a._phase_block("plan_focus", {"node": "conv"}) is None
