@@ -2,6 +2,7 @@
 name: exam-plan
 command: exam
 description: Build a realistic study plan backwards from an exam date, based on what you actually know, in short ADHD-friendly sessions.
+blurb: "A study schedule worked back from your exam date"
 ---
 # Exam plan
 

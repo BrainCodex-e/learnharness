@@ -97,6 +97,14 @@ The planning rules live in `uniharness/prompts/base.md` ("The plan"), and the mo
 
 - **Question cards.** Checks, predictions and probe questions come as cards: multiple choice, free text, or a number (with tolerance). Each card has a box for your reasoning, which can be messy, and a confidence rating from 1 to 5. The correct answer stays hidden from the page; the server grades the card and tells the tutor. A confident wrong answer is treated as a misconception to fix.
 - **Coding questions.** You get a small editor (Tab indents). **▶ Run tests** runs hidden tests against your code in a sandboxed subprocess. Then you submit. The tests are checked against a reference solution before you ever see the question.
+- **🧮 Solve panel (math, physics, circuits).** Instead of typing just a final number, you work the problem out line by line in a **visual equation editor** (MathLive; no LaTeX needed). Type `/` for a fraction, `^` for a power, `sqrt`, `pi`, `omega`…, or use the ⌨ math keyboard. Enter starts a new line. Every line is checked as you type:
+  - ✓ follows from your earlier lines (rearrangements, substitutions)
+  - ✗ algebra slip: this line doesn't follow
+  - NEW: a relation you brought in (a law, a definition); the tutor judges it
+  - ⚠ units don't match ("you're adding a voltage to a current")
+  
+  The problem's **givens** appear as chips you click to insert. Any line made of known quantities shows its value with units (`= 340.1 µA`). The final answer is graded as a formula or as a value with units: `2500 mV` = `2.5 V`; a missing unit, a wrong kind of quantity, an off-by-1000 prefix, a factor of 2π (ω vs f) and sign slips are all called out. **💡 Hints** come one at a time (nudge → method → first step), and **😵 stuck here** asks the tutor about one specific line. After you submit, **🎚 What if…?** sliders sweep each given and plot the answer live (log axis for R, C, L, f), with the correct formula dashed if yours differs.
+- **Mode descriptions.** Every mode in the sidebar shows a one-line summary of what it changes; hover for the full description.
 - **Code-training blocks.** Three short drill formats, all auto-checked:
   - **🔮 Predict the output.** Trace a snippet and write exactly what it prints. Errors count as output. Then see the real output and run it.
   - **🧩 Arrange the code (Parsons puzzles).** Drag shuffled lines into order and set their indentation (drag sideways or use ⇤ ⇥). A few decoy lines target common mistakes. Each line gets its own feedback: green right, amber wrong indent, red misplaced, purple decoy. If the tutor attached tests, any order that passes them counts.

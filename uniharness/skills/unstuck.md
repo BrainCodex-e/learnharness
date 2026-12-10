@@ -2,6 +2,7 @@
 name: unstuck
 command: stuck
 description: Stuck on a homework problem? Socratic hints that get you moving without doing it for you.
+blurb: "Hints for your homework, never the full answer"
 ---
 # Unstuck
 
@@ -17,3 +18,5 @@ The learner is stuck on a specific problem (often homework). Get them moving aga
 4. Hint ladder, **one rung per message**, wait between: question → pointer to the idea → set up the step → do that one step. Never skip rungs unless they ask.
 5. When they finish, have them check the answer (or check it with run_python together). One line on the key idea that unlocked it. `record_learning`.
 If they explicitly ask for the full solution (deadline panic happens), give it, clearly, then offer to go through the key step together later and park it (`park_tangent`).
+
+If it's a calculation, open the solve panel (`ask_solve`) with their problem's givens so they can work it line by line; give hints through it.

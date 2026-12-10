@@ -43,7 +43,10 @@ aside{border-right:1px solid var(--line);background:var(--panel);overflow-y:auto
 select{width:100%;font:inherit;font-size:14.5px;padding:7px 9px;border-radius:9px;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
 .modes{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .mode{border:1px solid var(--line);background:var(--panel);border-radius:9px;padding:7px 8px;text-align:left;font-size:13.5px;line-height:1.25}
-.mode small{display:block;color:var(--faint);font-size:11.5px;margin-top:2px}
+.mode small{display:block;color:var(--faint);font-size:10.5px;margin-top:3px;font-family:var(--mono)}
+.mode .mname{display:block;font-weight:550}
+.mode .mblurb{display:block;color:var(--muted);font-size:11.5px;line-height:1.3;margin-top:3px}
+.mode{display:flex;flex-direction:column;justify-content:flex-start}
 .mode:hover{border-color:var(--accent)}
 .mode.on{background:var(--accent-soft);border-color:var(--accent)}
 .plan .goal{font-size:13.5px;color:var(--muted);margin-bottom:6px}
@@ -188,6 +191,41 @@ textarea{width:100%;border:none;outline:none;resize:none;background:transparent;
 .pblock.st-indent{border-left-color:#d97706;background:color-mix(in srgb, #d97706 12%, var(--panel))}
 .pblock.st-distractor{border-left-color:#7c3aed;background:color-mix(in srgb, #7c3aed 10%, var(--panel));text-decoration:line-through}
 .ctnote{font-size:12.5px;margin-top:6px}
+.solve .givens{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 0 8px}
+.gchip{border:1px solid var(--line);background:var(--bg);border-radius:999px;padding:3px 10px;font-size:13px;cursor:pointer}
+.gchip:hover{border-color:var(--accent)}
+.solve .find{font-size:13.5px;margin-bottom:8px}
+.steps{display:flex;flex-direction:column;gap:6px;margin:6px 0}
+.srow{display:grid;grid-template-columns:22px 1fr 30px auto auto auto;gap:6px;align-items:center}
+.srow .snum{color:var(--faint);font-size:12px;text-align:right}
+.srow .sstat{font-weight:700;font-size:16px;text-align:center;min-width:22px}
+.srow .sstat.s-new{font-size:10.5px;font-weight:600;border:1px solid #cbd5e1;border-radius:6px;padding:1px 3px;text-transform:uppercase;letter-spacing:.03em}
+.srow .sstuck{opacity:.35}.srow:hover .sstuck,.srow .sstuck:focus{opacity:1}
+.srow .sdel{opacity:.4}.srow:hover .sdel{opacity:1}
+.srow .sval{font-size:12.5px;white-space:nowrap}
+.srow .smsg{grid-column:2 / -1;font-size:12px;margin-top:-3px}
+.srow .smsg:empty{display:none}
+.mfield{width:100%;min-height:38px;border:1px solid var(--line);border-radius:9px;padding:4px 8px;font-size:17px;background:var(--panel);color:var(--ink);box-sizing:border-box}
+input.mfield{font-family:var(--mono);font-size:14px}
+math-field.mfield:focus-within{border-color:var(--accent);outline:none}
+.mfield.ro{display:flex;align-items:center;background:var(--bg)}
+.stepbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.stepbar .tip{font-size:12px}
+.finalrow{display:grid;grid-template-columns:auto 1fr 110px auto;gap:8px;align-items:center;margin-top:12px;padding-top:10px;border-top:1px dashed var(--line)}
+.finalrow .flabel{font-weight:600;font-size:13.5px}
+.funit{border:1px solid var(--line);border-radius:9px;padding:8px;background:var(--panel);color:var(--ink);font:inherit}
+.fprev{font-size:12.5px;white-space:nowrap}
+.hint{background:color-mix(in srgb, #f59e0b 10%, var(--panel));border:1px solid color-mix(in srgb, #f59e0b 35%, var(--line));border-radius:10px;padding:7px 10px;margin-top:6px;font-size:14px}
+.hint .md p{display:inline;margin:0}
+.whatif{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+.wigrid{display:grid;grid-template-columns:minmax(220px,1fr) 1.4fr;gap:14px;align-items:start}
+@media (max-width:860px){.wigrid{grid-template-columns:1fr}}
+.wirow{display:grid;grid-template-columns:70px 1fr 82px;gap:8px;align-items:center;margin:4px 0}
+.wivar{padding:2px 6px;font-size:13px}
+.wivar.sel{border-color:var(--accent);background:var(--accent-soft)}
+.wival{font-size:12.5px;color:var(--muted);text-align:right}
+.wicur{margin-top:10px;font-size:15px}
+.wiplot{width:100%;height:260px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
 .democard{border:1px solid var(--line);border-radius:14px;overflow:hidden;margin:12px 0;background:var(--panel)}
 .democard .dt{display:flex;justify-content:space-between;align-items:center;padding:7px 12px;font-size:13.5px;border-bottom:1px solid var(--line)}
 .democard iframe{width:100%;border:0;background:#fff;display:block;resize:vertical}
@@ -514,6 +552,7 @@ function scrollDown(force){
 function userBubble(text, nAtt){
   const d = document.createElement("div");
   d.className = "msg user" + (text.startsWith("/") || text.startsWith("[Switched to") ? " cmd" : "");
+  if (/^\[Answer to q\d+\]/.test(text) && text.includes("\n")) text = text.split("\n")[0].replace(/:\s*$/, "") + " …";
   d.textContent = text.replace(/^\[Switched to ([\w-]+) mode\]\s*(Start this mode:.*)?/, "→ $1 mode ").replace(/^\[Answer to (q\d+)\]\s*/, "✍ ");
   if (nAtt) { const a = document.createElement("div"); a.className = "att"; a.textContent = `📎 ${nAtt} attachment${nAtt>1?"s":""}`; d.appendChild(a); }
   $("#thread").appendChild(d);
@@ -679,7 +718,7 @@ async function loadSkills(){
     return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.name.localeCompare(b.name); });
   const icons = {"code-training":"💻","flashcards":"🃏","research":"🌐","teach-me":"📖","grill-me":"🔥","practice":"🏋️","verify":"✅","explain-lecture":"🎓","exam-plan":"📅","quick":"⚡","feynman":"🗣️","unstuck":"🪜","cheatsheet":"📝","intuition":"💡"};
   $("#modes").innerHTML = state.skills.map(s =>
-    `<button class="mode" data-name="${s.name}" data-cmd="${s.command}" title="${esc(s.description)}">${icons[s.name] || "✨"} ${esc(s.name.replace(/-/g," "))}<small>/${s.command}</small></button>`).join("");
+    `<button class="mode" data-name="${s.name}" data-cmd="${s.command}" title="${esc(s.description)}"><span class="mname">${icons[s.name] || "✨"} ${esc(s.name.replace(/-/g," "))}</span><span class="mblurb">${esc((s.blurb || "").replace(/\*/g, ""))}</span><small>/${s.command}</small></button>`).join("");
   document.querySelectorAll(".mode").forEach(b => b.onclick = () => {
     const needsTopic = !["quick","verify","exam"].includes(b.dataset.cmd);
     if (needsTopic) setInput(`/${b.dataset.cmd} `); else send(`/${b.dataset.cmd}`);
@@ -740,7 +779,7 @@ async function send(textOverride, opts = {}){
           const c = chips[ev.id];
           if (c){ const p = { ...c.ev, ...ev, pending:false }; const n = (p.question && p.ok) ? questionCard(p.question) : (p.demo && p.ok) ? demoCard(p.demo) : (p.name === "plan_init" && p.ok) ? planCardEl(p) : p.card ? cardEl(p.card) : QUIET.has(p.name) ? quietTag(p) : toolChip(p); c.el.replaceWith(n); c.el = n; }
           scrollDown();
-        } else if (ev.type === "answered"){ const qc = document.querySelector(`.qcard.ct[data-qid="${ev.qid}"]`); if (qc && qc.applyFeedback) qc.applyFeedback(ev.verdict, ev.feedback); }
+        } else if (ev.type === "answered"){ const qc = document.querySelector(`.qcard[data-qid="${ev.qid}"]`); if (qc && qc.applyFeedback) qc.applyFeedback(ev.verdict, ev.feedback); }
         else if (ev.type === "state") applyState(ev.state);
         else if (ev.type === "error"){ const e = document.createElement("div"); e.className = "errbox"; e.textContent = ev.message; bubble.insertBefore(e, typing); }
       }
@@ -1212,6 +1251,7 @@ window.addEventListener("resize", () => { if (document.body.classList.contains("
 const ROLE = { probe:"Where are you?", predict:"Predict first", check:"Check", review:"Review" };
 function questionCard(q){
   if (["parsons","fill","predict"].includes(q.kind)) return codeTrainCard(q);
+  if (q.kind === "solve") return solveCard(q);
   const c = document.createElement("div"); c.className = "qcard" + (q.answer ? " qdone" : "");
   const A = q.answer || {}; let sel = A.choice ?? null, conf = A.confidence ?? null;
   const head = q.kind === "code" ? "💻 Coding question" : (ROLE[q.role] || "Question");
@@ -1259,6 +1299,173 @@ function questionCard(q){
   } else c.querySelectorAll("textarea,input,.qopt,.qconf button").forEach(x => x.disabled = true);
   return c;
 }
+/* ---------------- solve panel (math / physics) ---------------- */
+let _ml = null;
+function ensureMathLive(){
+  if (_ml) return _ml;
+  _ml = new Promise(res => {
+    const sc = document.createElement("script"); sc.src = "/vendor/mathlive/mathlive.min.js";
+    sc.onload = () => { try { MathfieldElement.fontsDirectory = "/vendor/mathlive/fonts"; MathfieldElement.soundsDirectory = null; } catch (e) {} res(true); };
+    sc.onerror = () => res(false); document.head.appendChild(sc);
+  });
+  return _ml;
+}
+const tex = (l, disp) => { try { return katex.renderToString(l, { throwOnError:false, displayMode:!!disp }); } catch (e) { return esc(l); } };
+const SICON = { ok:["✓","var(--good)"], slip:["✗","var(--bad)"], false:["✗","var(--bad)"], units:["⚠","#d97706"], new:["new","#64748b"], error:["?","#94a3b8"], empty:["",""] };
+function solveCard(q){
+  const c = document.createElement("div"); c.className = "qcard solve" + (q.answer ? " qdone" : ""); c.dataset.qid = q.id;
+  const A = q.answer || {}, locked = !!q.answer;
+  c.innerHTML = `<div class="qhead">🧮 Work it out</div><div class="qprompt md">${renderMd(q.prompt)}</div>
+    ${q.givens.length ? `<div class="givens"><span class="muted">Given</span>${q.givens.map(g => `<button class="gchip" data-sym="${esc(g.sym)}" title="insert ${esc(g.name)}">${tex(g.latex)}</button>`).join("")}</div>` : ""}
+    ${q.target.latex ? `<div class="muted find">Find ${tex(q.target.latex)}${q.target.unit ? ` in ${esc(q.target.unit)}` : ""}</div>` : ""}
+    <div class="steps"></div>
+    ${locked ? "" : `<div class="stepbar"><button class="btn addstep">＋ line</button><span class="muted tip">Enter = new line · <b>/</b> fraction · <b>^</b> power · type <b>sqrt</b>, <b>pi</b>, <b>omega</b>… · ⌨ for the math keyboard</span></div>`}
+    <div class="finalrow"><span class="flabel">Answer</span><div class="fslot"></div><input class="funit" placeholder="unit" list="unitlist" value="${esc(A.unit || "")}"><span class="fprev muted"></span></div>
+    <datalist id="unitlist">${["V","mV","A","mA","µA","Ω","kΩ","MΩ","W","mW","F","µF","nF","pF","H","mH","Hz","kHz","rad/s","s","ms","µs","m","cm","mm","m/s","m/s^2","N","J","kg","Pa","°","rad","dB"].map(u => `<option value="${u}">`).join("")}</datalist>
+    <div class="hintbox"></div>
+    <div class="ctfb"></div>
+    ${q.confidence && !locked ? `<div class="qlabel">How sure are you?</div><div class="qconf">${[1,2,3,4,5].map(n => `<button data-c="${n}">${n}</button>`).join("")}</div>` : ""}
+    <div class="qfoot"><span class="qverdict"></span>${q.n_hints && !locked ? `<button class="btn hintbtn">💡 Hint <span class="muted">(${q.n_hints})</span></button>` : ""}<button class="btn primary qsend" ${locked ? "disabled" : ""}>${locked ? "Answered" : "Submit working"}</button></div>
+    <div class="whatif" hidden></div>`;
+  const stepsEl = c.querySelector(".steps"), fslot = c.querySelector(".fslot"), funit = c.querySelector(".funit");
+  let conf = null, focused = null, timer = null;
+  const mkField = (val, cls) => {
+    const useML = window.MathfieldElement && !locked;
+    const f = document.createElement(useML ? "math-field" : "input");
+    f.className = "mfield " + (cls || "");
+    if (!useML){ f.type = "text"; f.spellcheck = false; f.placeholder = "e.g. V = I*R"; }
+    if (locked){ const d = document.createElement("div"); d.className = "mfield ro"; d.innerHTML = val ? tex(val) : '<span class="muted">—</span>'; d.value = val; return d; }
+    if (useML){ f.setAttribute("math-virtual-keyboard-policy", "manual"); f.smartFence = true;
+      // once attached: drop shortcuts that clash with subscripts (V_in would become V_∈)
+      requestAnimationFrame(() => { try { const sc = { ...f.inlineShortcuts }; ["in", "ne", "le", "ge", "or", "and", "not", "xor", "AA", "EE", "ee", "nabla"].forEach(k => delete sc[k]); f.inlineShortcuts = sc; } catch (e) {} }); }
+    f.value = val || "";
+    f.addEventListener("focus", () => focused = f);
+    f.addEventListener("input", schedule);
+    return f;
+  };
+  const addStep = (val, after) => {
+    const row = document.createElement("div"); row.className = "srow";
+    row.innerHTML = `<span class="snum"></span><span class="sslot"></span><span class="sstat"></span><span class="sval muted"></span>${locked ? "" : `<button class="iconbtn sstuck" title="I'm stuck on this line">😵</button><button class="iconbtn sdel" title="remove line">✕</button>`}<div class="smsg"></div>`;
+    const f = mkField(val); row.querySelector(".sslot").appendChild(f);
+    if (!locked){
+      f.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey){ e.preventDefault(); e.stopPropagation(); const r = addStep("", row); setTimeout(() => r.querySelector(".mfield").focus(), 30); } }, true);
+      row.querySelector(".sdel").onclick = () => { if (stepsEl.children.length > 1){ row.remove(); renumber(); schedule(); } };
+      row.querySelector(".sstuck").onclick = () => {
+        const k = [...stepsEl.children].indexOf(row) + 1, v = f.value.trim();
+        send(`I'm stuck on line ${k} of the problem (${q.id})${v ? `: $${v}$` : ""}. How do I continue from here?`, { label:`😵 stuck on line ${k}` });
+      };
+    }
+    after && after.nextSibling ? stepsEl.insertBefore(row, after.nextSibling) : stepsEl.appendChild(row);
+    renumber(); return row;
+  };
+  const renumber = () => [...stepsEl.children].forEach((r, k) => r.querySelector(".snum").textContent = k + 1);
+  const vals = () => [...stepsEl.querySelectorAll(".mfield")].map(f => (f.value || "").trim());
+  function schedule(){ clearTimeout(timer); timer = setTimeout(check, 550); }
+  function paint(rows){
+    [...stepsEl.children].forEach((r, k) => {
+      const x = (rows || [])[k] || { status:"empty" }, [ic, col] = SICON[x.status] || ["", ""];
+      const st = r.querySelector(".sstat"); st.textContent = ic; st.style.color = col; st.title = x.msg || ""; st.className = "sstat s-" + x.status;
+      r.querySelector(".sval").textContent = x.value ? "= " + x.value : "";
+      const m = r.querySelector(".smsg"); m.innerHTML = x.status !== "ok" && x.msg ? renderMd(x.msg).replace(/^<p>|<\/p>\s*$/g, "") : ""; m.style.color = col;
+    });
+  }
+  async function check(){
+    const steps = vals(); if (!steps.some(Boolean) && !(finalF && finalF.value)) return paint([]);
+    const r = await fetch(`/api/sessions/${state.sid}/solve/${q.id}/check`, { method:"POST", headers:{ "Content-Type":"application/json" },
+      body: JSON.stringify({ steps, final: finalF ? finalF.value : "", unit: funit.value }) });
+    if (!r.ok) return; const d = await r.json(); paint(d.steps);
+    c.querySelector(".fprev").textContent = d.final ? (d.final.value ? "= " + d.final.value : d.final.msg || "") : "";
+  }
+  let finalF = null;
+  const build = () => {
+    (A.steps && A.steps.length ? A.steps : [""]).forEach(v => addStep(v));
+    finalF = mkField(A.final || "", "final"); fslot.appendChild(finalF);
+    funit.disabled = locked; funit.addEventListener("input", schedule);
+    if (locked){ c.applyFeedback(q.verdict, q.feedback); if (q.explore) whatIf(c, q); }
+  };
+  c.querySelectorAll(".gchip").forEach(b => b.onclick = () => { const f = focused || stepsEl.querySelector(".mfield"); if (!f || locked) return;
+    if (f.insert) f.insert(b.dataset.sym); else f.setRangeText(b.dataset.sym.replace(/[{}\\]/g, "").replace("mathrm", ""), f.selectionStart, f.selectionEnd, "end");
+    f.focus(); schedule(); });
+  c.querySelectorAll(".qconf button").forEach(b => b.onclick = () => { conf = +b.dataset.c; c.querySelectorAll(".qconf button").forEach(x => x.classList.toggle("sel", x === b)); });
+  const hb = c.querySelector(".hintbtn");
+  if (hb) hb.onclick = async () => {
+    const d = await (await fetch(`/api/sessions/${state.sid}/solve/${q.id}/hint`, { method:"POST" })).json();
+    if (d.all) c.querySelector(".hintbox").innerHTML = d.all.map((h, k) => `<div class="hint"><b>💡 ${k + 1}.</b> <span class="md">${renderMd(h)}</span></div>`).join("");
+    hb.innerHTML = d.left ? `💡 Next hint <span class="muted">(${d.left})</span>` : "No more hints"; hb.disabled = !d.left;
+  };
+  c.applyFeedback = (verdict, fb) => {
+    fb = fb || {}; if (fb.steps) paint(fb.steps);
+    const v = c.querySelector(".qverdict");
+    if (verdict){ v.style.color = verdict === "correct" ? "var(--good)" : "var(--bad)"; v.textContent = verdict === "correct" ? "✓ correct" : "✗ not yet"; }
+    const f = fb.final || {};
+    c.querySelector(".ctfb").innerHTML = f.msg ? `<div class="muted ctnote">${esc(f.msg)}${f.value ? ` · your value: <b>${esc(f.value)}</b>` : ""}</div>` : "";
+    if (q.explore && !c.querySelector(".whatif").dataset.on) whatIf(c, q);
+  };
+  c.querySelector(".qsend") && (c.querySelector(".qsend").onclick = () => {
+    if (locked) return;
+    const steps = vals().filter(Boolean), fin = finalF.value.trim();
+    if (!steps.length && !fin) return flashMsg(c, "Write at least one line or the final answer");
+    const ans = { qid:q.id, steps, final:fin, unit:funit.value.trim() }; if (conf) ans.confidence = conf;
+    q.answer = ans; c.classList.add("qdone");
+    c.querySelectorAll("math-field").forEach(m => m.readOnly = true); c.querySelectorAll("input,button:not(.wi)").forEach(x => x.disabled = true);
+    c.querySelector(".qsend").textContent = "Answered";
+    send("", { answer: ans, label:`✍ submitted my working (${steps.length} line${steps.length === 1 ? "" : "s"})${fin ? ` · answer: ${fin}${ans.unit ? " " + ans.unit : ""}` : ""}` });
+  });
+  (locked ? Promise.resolve() : ensureMathLive()).then(build);
+  return c;
+}
+function whatIf(c, q){
+  const w = c.querySelector(".whatif"); const gs = q.givens.filter(g => g.value != null); if (!gs.length) return;
+  w.hidden = false; w.dataset.on = 1;
+  const cur = Object.fromEntries(gs.map(g => [g.name, g.value])); let vary = gs[0].name, t = null;
+  const rng = g => g.range || [g.value / 10, g.value * 10, true];
+  const toSl = g => { const [lo, hi, lg] = rng(g); return Math.round(1000 * (lg ? Math.log(cur[g.name] / lo) / Math.log(hi / lo) : (cur[g.name] - lo) / (hi - lo))); };
+  const fromSl = (g, x) => { const [lo, hi, lg] = rng(g); return lg ? lo * Math.pow(hi / lo, x / 1000) : lo + (hi - lo) * x / 1000; };
+  w.innerHTML = `<div class="qlabel"><b>🎚 What if…?</b> <span class="muted">drag a given and watch the answer · click a name to put it on the x-axis</span></div>
+    <div class="wigrid"><div class="wisl">${gs.map(g => `<div class="wirow"><button class="btn wi wivar ${g.name === vary ? "sel" : ""}" data-n="${esc(g.name)}">${tex(g.sym)}</button>
+      <input type="range" class="wi" min="0" max="1000" value="${toSl(g)}" data-n="${esc(g.name)}"><span class="wival" data-n="${esc(g.name)}"></span></div>`).join("")}
+      <div class="wicur"></div></div><canvas class="wiplot" width="560" height="260"></canvas></div>`;
+  const label = g => `${+cur[g.name].toPrecision(3)} ${g.unit || ""}`;
+  gs.forEach(g => w.querySelector(`.wival[data-n="${g.name}"]`).textContent = label(g));
+  const run = async () => {
+    const r = await fetch(`/api/sessions/${state.sid}/solve/${q.id}/explore`, { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ vary, values:cur }) });
+    if (!r.ok) return; const d = await r.json(); const m = d.mine || {};
+    if (m.error){ w.querySelector(".wicur").textContent = "⚠ " + m.error; return; }
+    w.querySelector(".wicur").innerHTML = `${q.target.latex ? tex(q.target.latex) : "answer"} = <b>${esc(m.current || "")}</b>`;
+    const g = gs.find(x => x.name === vary);
+    drawPlot(w.querySelector(".wiplot"), [{ ...m, color:getComputedStyle(document.body).getPropertyValue("--accent") || "#0f766e", name: d.ref ? "your formula" : "" },
+      ...(d.ref && !d.ref.error ? [{ ...d.ref, color:"#94a3b8", dash:true, name:"correct" }] : [])], { x:m.x, log:m.log, xl:`${g.sym}`, xu:g.unit, yu:m.unit });
+  };
+  w.querySelectorAll("input[type=range]").forEach(sl => sl.oninput = () => { const g = gs.find(x => x.name === sl.dataset.n); cur[g.name] = fromSl(g, +sl.value);
+    w.querySelector(`.wival[data-n="${g.name}"]`).textContent = label(g); clearTimeout(t); t = setTimeout(run, 120); });
+  w.querySelectorAll(".wivar").forEach(b => b.onclick = () => { vary = b.dataset.n; w.querySelectorAll(".wivar").forEach(x => x.classList.toggle("sel", x === b)); run(); });
+  run();
+}
+function drawPlot(cv, series, o){
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth || 560, H = cv.clientHeight || 260;
+  cv.width = W * dpr; cv.height = H * dpr; const x = cv.getContext("2d"); x.scale(dpr, dpr); x.clearRect(0, 0, W, H);
+  const L = 58, R = 12, T = 22, B = 36, css = getComputedStyle(document.body), ink = css.getPropertyValue("--muted") || "#667", line = css.getPropertyValue("--line") || "#ddd";
+  const xs = series[0].xs, all = series.flatMap(s => s.ys.filter(v => v != null && isFinite(v)));
+  if (!all.length) return;
+  let y0 = Math.min(...all), y1 = Math.max(...all); if (y1 - y0 < 1e-12 * Math.max(1, Math.abs(y1))){ y0 -= Math.abs(y0) * .1 + 1e-9; y1 += Math.abs(y1) * .1 + 1e-9; }
+  const pad = (y1 - y0) * .08; const nonneg = y0 >= 0; y0 -= pad; y1 += pad; if (nonneg && y0 < 0) y0 = 0;
+  const fx = v => L + (W - L - R) * (o.log ? Math.log(v / xs[0]) / Math.log(xs[xs.length - 1] / xs[0]) : (v - xs[0]) / (xs[xs.length - 1] - xs[0]));
+  const fy = v => T + (H - T - B) * (1 - (v - y0) / (y1 - y0));
+  x.strokeStyle = line; x.lineWidth = 1; x.font = "11px Inter, system-ui, sans-serif"; x.fillStyle = ink;
+  for (let k = 0; k <= 4; k++){ const yv = y0 + (y1 - y0) * k / 4, yy = fy(yv); x.beginPath(); x.moveTo(L, yy); x.lineTo(W - R, yy); x.stroke(); x.textAlign = "right"; x.fillText(+yv.toPrecision(3), L - 6, yy + 4); }
+  const ticks = o.log ? [xs[0], xs[0] * Math.sqrt(10), xs[0] * 10, xs[0] * 10 * Math.sqrt(10), xs[xs.length - 1]] : [0, .25, .5, .75, 1].map(f => xs[0] + f * (xs[xs.length - 1] - xs[0]));
+  x.textAlign = "center"; ticks.forEach(tv => x.fillText(+tv.toPrecision(3), fx(tv), H - B + 15));
+  x.fillText(`${o.xu ? "(" + o.xu + ")" : ""}`, (L + W - R) / 2, H - 6);
+  if (o.yu){ x.textAlign = "left"; x.fillText(`(${o.yu})`, 6, T - 2 > 8 ? T - 2 : 10); }
+  for (const s of series){ x.strokeStyle = s.color.trim(); x.lineWidth = 2.2; x.setLineDash(s.dash ? [6, 5] : []); x.beginPath(); let pen = false;
+    s.ys.forEach((v, k) => { if (v == null || !isFinite(v)){ pen = false; return; } const px = fx(xs[k]), py = fy(v); pen ? x.lineTo(px, py) : x.moveTo(px, py); pen = true; }); x.stroke(); }
+  x.setLineDash([]);
+  const mx = fx(o.x); x.strokeStyle = "#dc2626"; x.lineWidth = 1.2; x.beginPath(); x.moveTo(mx, T); x.lineTo(mx, H - B); x.stroke();
+  const m0 = series[0], dist = v => o.log ? Math.abs(Math.log(v / o.x)) : Math.abs(v - o.x), k0 = m0.xs.reduce((bi, v, k) => dist(v) < dist(m0.xs[bi]) ? k : bi, 0);
+  if (m0.ys[k0] != null){ x.fillStyle = "#dc2626"; x.beginPath(); x.arc(mx, fy(m0.ys[k0]), 4, 0, 7); x.fill(); }
+  const named = series.filter(s => s.name); if (named.length > 1){ x.textAlign = "left"; named.forEach((s, k) => { x.fillStyle = s.color.trim(); x.fillText((s.dash ? "- - " : "—— ") + s.name, L + 8, T + 12 + 14 * k); }); }
+}
+
 /* ---------------- code-training blocks: parsons, fill-in, predict ---------------- */
 const CT_HEAD = { parsons:"🧩 Arrange the code", fill:"✏️ Fill in the code", predict:"🔮 Predict the output" };
 function codeTrainCard(q){

@@ -398,7 +398,7 @@ class Agent:
             if name == "ask_question" and args.get("role") not in (None, "probe"):
                 return "During the probe, questions have role 'probe'."
         if s.plan and not s.plan.get("confirmed") and not s.plan.get("completed"):
-            if name in ("plan_focus", "ask_code", "show_demo") or (name in ("ask_question", "ask_parsons", "ask_fill", "ask_predict") and args.get("node")):
+            if name in ("plan_focus", "ask_code", "show_demo") or (name in ("ask_question", "ask_parsons", "ask_fill", "ask_predict", "ask_solve") and args.get("node")):
                 return "The learner hasn't approved the plan yet. Present the approach, ask them to confirm, and wait (plan_confirm when they agree)."
         return None
 

@@ -3,6 +3,7 @@ name: explain-lecture
 command: lecture
 probe: true
 description: Walk through a lecture (PDF/slides/notes) in your lecturer's notation, chunk by chunk, with checks, and save a summary.
+blurb: "Walks through your lecture slides chunk by chunk"
 ---
 # Explain a lecture
 

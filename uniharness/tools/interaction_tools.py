@@ -72,6 +72,8 @@ def answer_message(q: dict, ans: dict, runner=None) -> tuple[list[dict], str | N
     """
     if q["kind"] in CODE_KINDS:
         return _code_kind_message(q, ans, runner)
+    if q["kind"] == "solve":
+        return _solve_message(q, ans)
     if q["kind"] == "code":
         run = ans.get("run") or {}
         lines = [f"[Answer to {q['id']}] My code:", f"```python\n{ans.get('code', '')}\n```"]
@@ -407,6 +409,76 @@ def _code_kind_message(q, ans, runner):
     return blocks, verdict
 
 
+# --------------------------------------------------------------------------- solve panel (math / physics)
+def solve_problem(q: dict):
+    from ..mathcheck import Problem
+
+    sp_ = q["spec"]
+    return Problem(sp_.get("givens"), sp_.get("target"), sp_.get("imag", "j"))
+
+
+def t_solve(args, ctx: ToolContext) -> ToolResult:
+    import sympy as sp
+
+    from ..mathcheck import MathError, sweep_range, to_latex
+
+    s = ctx.session
+    tgt = dict(args.get("target") or {})
+    spec = {"givens": args.get("givens") or [], "target": tgt, "imag": args.get("imaginary_unit", "j")}
+    try:
+        pb = solve_problem({"spec": spec})
+    except (MathError, KeyError, ValueError, TypeError) as e:
+        return ToolResult(f"Can't set up that problem: {e}. Givens need name, value, unit (e.g. 'kΩ', 'm/s^2'); "
+                          "target needs symbol and expr and/or value+unit.", is_error=True)
+    qid = _new_qid(s)
+    public = {
+        "id": qid, "kind": "solve", "role": args.get("role", "check"), "prompt": args["prompt"], "node": args.get("node"),
+        "givens": [{"name": n, "latex": g.latex, "value": g.value if not isinstance(g.value, complex) else None, "unit": g.unit,
+                    "sym": to_latex(sp.Symbol(n)), "range": list(sweep_range(g))} for n, g in pb.givens.items()],
+        "target": {"latex": to_latex(sp.Symbol(pb.target_name)) if pb.target_name else "", "unit": pb.target_unit,
+                   "symbolic": pb.ref is not None and not pb.givens},
+        "n_hints": len(args.get("hints") or []), "explore": bool(args.get("explore", True)) and bool(pb.givens),
+        "thinking": False, "confidence": bool(args.get("ask_confidence", True)),
+    }
+    _maybe_focus(ctx, public["node"], public["role"])
+    s.questions[qid] = {**public, "spec": spec, "hints": [str(h) for h in args.get("hints") or []], "hints_used": 0,
+                        "answer": None, "asked": time.time()}
+    ref = f"; reference answer: {pb.ref_q.show(pb.prefer())}" if pb.ref_q else ""
+    return ToolResult(f"Solve panel {qid} shown ({len(pb.givens)} givens, {public['n_hints']} hints{ref}). The learner works it "
+                      "line by line; each line is checked as they go. If they press 'stuck here' you'll get a message about one "
+                      "line: help with that line only. Their full working arrives when they submit. End your turn now.",
+                      summary=qid, question=public)
+
+
+def _solve_message(q, ans):
+    from ..mathcheck import check_final, check_steps
+
+    pb = solve_problem(q)
+    steps = [str(x) for x in (ans.get("steps") or [])][:40]
+    rows = check_steps(steps, pb)
+    fin = check_final(str(ans.get("final") or ""), str(ans.get("unit") or ""), pb)
+    verdict = fin.get("verdict")
+    marks = {"ok": "✓", "slip": "✗ slip", "new": "◐ new", "units": "⚠ units", "false": "✗ false", "error": "? unreadable", "empty": ""}
+    lines = [f"[Answer to {q['id']}] My working:"]
+    for r, raw in zip(rows, steps):
+        if r["status"] == "empty":
+            continue
+        lines.append(f"{r['i'] + 1}. ${raw}$" + (f"  (= {r['value']})" if r.get("value") else ""))
+    if ans.get("final"):
+        lines.append(f"Final answer: ${ans['final']}$ {ans.get('unit') or ''}".rstrip())
+    if ans.get("confidence"):
+        lines.append(f"Confidence: {ans['confidence']}/5")
+    checks = "; ".join(f"line {r['i'] + 1}: {marks.get(r['status'], r['status'])}" + (f" ({r['msg']})" if r.get("msg") and r["status"] != "ok" else "")
+                       for r in rows if r["status"] != "empty")
+    q["feedback"] = {"steps": rows, "final": fin}
+    tutor = (f"[tutor-only] Auto-check: final answer {verdict or 'not auto-gradable'} ({fin.get('msg', '')}"
+             + (f", their value {fin['value']}" if fin.get("value") else "") + f"). Line checks: {checks or 'none'}. "
+             f"Hints used: {q.get('hints_used', 0)}/{len(q.get('hints') or [])}. Lines marked 'new' are relations they brought in: "
+             "check those yourself. Point at the FIRST problem line, explain the idea behind it, record it. They can now use the "
+             "what-if sliders to explore; suggest one thing to try.")
+    return [{"type": "text", "text": "\n".join(lines)}, {"type": "text", "text": tutor}], verdict
+
+
 # --------------------------------------------------------------------------- interactive demos
 DEMO_SHELL = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>body{{font:15px system-ui,sans-serif;margin:12px;color:#1f2328;background:#fff}}input[type=range]{{width:220px}}label{{display:block;margin:6px 0}}</style>
@@ -650,6 +722,35 @@ TOOLS = [
         ),
         t_predict,
         label="Predict the output",
+    ),
+    Tool(
+        "ask_solve",
+        "Open the interactive SOLVE PANEL for a math / physics / circuits problem with a numeric or symbolic answer. The "
+        "learner writes their solution one line at a time in a visual equation editor (fractions, roots, Greek: no LaTeX "
+        "needed), and every line is checked as they go: follows from earlier lines ✓, algebra slip ✗, new relation ◐, "
+        "units mismatch ⚠. Givens appear as clickable chips and any line made of givens shows its value with units. The "
+        "final answer is graded symbolically (vs target.expr) and/or as a value with units (unit conversions handled, "
+        "prefix and 2π slips detected). Hints are revealed one at a time (nudge → method → first step). After they submit, "
+        "what-if sliders sweep each given. givens: [{name: 'R_1' (LaTeX-style subscripts), value, unit: 'kΩ'}]; target: "
+        "{symbol: 'V_{out}', expr: 'V_{in} R_2/(R_1+R_2)' (in terms of the givens' names; optional), value + unit (optional "
+        "if expr is given), tolerance (relative, default 0.01), symbols: other names they may use, e.g. ['I']}. Use it "
+        "instead of a plain number/free question whenever there's working to show. End your turn after calling it.",
+        obj(
+            {
+                "prompt": {"type": "string"},
+                "givens": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "value": {"type": "number"}, "unit": {"type": "string"}}, "required": ["name", "value"]}},
+                "target": {"type": "object", "properties": {"symbol": {"type": "string"}, "expr": {"type": "string"}, "value": {"type": "number"},
+                                                             "unit": {"type": "string"}, "tolerance": {"type": "number"}, "symbols": {"type": "array", "items": {"type": "string"}}}},
+                "hints": {"type": "array", "items": {"type": "string"}, "description": "graded: nudge, then method, then first step"},
+                "imaginary_unit": {"type": "string", "enum": ["j", "i"], "default": "j"},
+                "explore": {"type": "boolean", "default": True},
+                "node": {"type": "string"},
+                "role": {"type": "string", "enum": list(QROLES)},
+            },
+            ["prompt"],
+        ),
+        t_solve,
+        label="Solve panel",
     ),
     Tool(
         "show_demo",

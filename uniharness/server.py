@@ -146,6 +146,92 @@ def create_app(cfg: Config, make_llm, make_brain=None, managed: bool = False) ->
             return await asyncio.to_thread(run_code, q["code"], "", cfg, sid)
         return await asyncio.to_thread(run_code, body.get("code", ""), q.get("tests", ""), cfg, sid)
 
+    # ------------------------------------------------------------ solve panel
+    def _solve_q(sid, qid):
+        a = get_agent(sid)
+        q = a.session.questions.get(qid)
+        if not q or q.get("kind") != "solve":
+            raise HTTPException(404)
+        return a, q
+
+    @app.post("/api/sessions/{sid}/solve/{qid}/check")
+    async def solve_check(sid: str, qid: str, request: Request):
+        import asyncio
+
+        from .mathcheck import MathError, Q, check_steps, parse_unit, qeval
+        from .tools.interaction_tools import solve_problem
+
+        _, q = _solve_q(sid, qid)
+        body = await request.json()
+
+        def work():
+            pb = solve_problem(q)
+            rows = check_steps([str(x) for x in (body.get("steps") or [])][:40], pb)
+            fin = None
+            if (body.get("final") or "").strip():  # only its value as a preview: the verdict comes on submit
+                try:
+                    e = pb.parse(body["final"])[-1]
+                    v = qeval(e, pb.env())
+                    if body.get("unit") and v.d == (0,) * 6:
+                        sc, d = parse_unit(body["unit"])
+                        v = Q(v.v * sc, d)
+                    fin = {"value": v.show(pb.prefer())}
+                except MathError as e:
+                    fin = {"msg": str(e)}
+                except Exception:
+                    fin = None
+            return {"steps": rows, "final": fin}
+
+        return await asyncio.to_thread(work)
+
+    @app.post("/api/sessions/{sid}/solve/{qid}/hint")
+    def solve_hint(sid: str, qid: str):
+        a, q = _solve_q(sid, qid)
+        hints = q.get("hints") or []
+        k = q.get("hints_used", 0)
+        if k >= len(hints):
+            return {"hint": None, "used": k, "left": 0}
+        q["hints_used"] = k + 1
+        a.session.save(cfg.sessions_dir)
+        return {"hint": hints[k], "used": k + 1, "left": len(hints) - k - 1, "all": hints[: k + 1]}
+
+    @app.post("/api/sessions/{sid}/solve/{qid}/explore")
+    async def solve_explore(sid: str, qid: str, request: Request):
+        import asyncio
+
+        from .mathcheck import MathError, explore, to_latex
+        from .tools.interaction_tools import solve_problem
+
+        _, q = _solve_q(sid, qid)
+        if q.get("answer") is None:
+            raise HTTPException(409, "Submit first, then explore.")
+        body = await request.json()
+
+        def work():
+            pb = solve_problem(q)
+            vary, values = body.get("vary"), {k: float(v) for k, v in (body.get("values") or {}).items()}
+            out = {}
+            mine = (q["answer"].get("final") or "").strip()
+            try:  # a bare number can't be explored: sweep the formula instead
+                if mine and not pb.parse(mine)[-1].free_symbols:
+                    mine = ""
+            except MathError:
+                mine = ""
+            for key, expr in (("mine", mine), ("ref", to_latex(pb.ref) if pb.ref is not None else "")):
+                if not expr:
+                    continue
+                try:
+                    out[key] = explore(expr, pb, vary, values)
+                except (MathError, ZeroDivisionError, ValueError) as e:
+                    out[key] = {"error": str(e)}
+            if q.get("verdict") == "correct" or "mine" not in out:
+                if "mine" not in out and "ref" in out:
+                    out["mine"] = out.pop("ref")
+                out.pop("ref", None)  # one curve when theirs is right (or they gave a number)
+            return out
+
+        return await asyncio.to_thread(work)
+
     # ------------------------------------------------------------ side questions
     @app.post("/api/sessions/{sid}/side")
     async def side(sid: str, request: Request):
@@ -342,7 +428,7 @@ def create_app(cfg: Config, make_llm, make_brain=None, managed: bool = False) ->
         from .skills import load_skills
 
         return [
-            {"name": s.name, "command": s.command, "description": s.description, "source": s.source}
+            {"name": s.name, "command": s.command, "description": s.description, "blurb": s.blurb, "source": s.source}
             for s in load_skills(cfg.builtin_skills_dir, cfg.user_skills_dir).values()
         ]
 

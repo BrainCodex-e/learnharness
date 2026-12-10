@@ -3,6 +3,7 @@ name: teach-me
 command: teach
 probe: true
 description: Learn a topic from where you are now to real understanding: it measures what you know first, then one reasoning step at a time.
+blurb: "Checks your level first, then teaches one step at a time"
 ---
 # Teach me
 

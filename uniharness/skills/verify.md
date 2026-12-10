@@ -2,6 +2,7 @@
 name: verify
 command: verify
 description: Check your homework or exam answer (typed, photo, or PDF). Finds the first wrong step instead of just giving the answer.
+blurb: "Finds the first wrong step in your own solution"
 ---
 # Verify my work
 
@@ -22,3 +23,5 @@ The learner has an answer and wants to know if it's right, and if not, *where* i
 5. After they fix it, re-check. `record_learning` for the concepts involved, with any misconception; `brain_add` the key correct idea if it wasn't there.
 
 If they explicitly ask for the full solution, give it cleanly, then ask them to redo the step they got wrong in their own words.
+
+To have them redo a calculation after you find the wrong step, open the solve panel (`ask_solve`) prefilled with the same givens.

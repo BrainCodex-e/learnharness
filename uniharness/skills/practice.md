@@ -2,6 +2,7 @@
 name: practice
 command: practice
 description: Exam-style problems in your lecturer's style with verified answers, graded hints, and step-by-step grading.
+blurb: "Exam-style problems, graded, with hints when you ask"
 ---
 # Practice
 
@@ -31,3 +32,5 @@ Only then show the problem. If verification reveals the problem is ill-posed or 
 Use `reveal_answer`, compare, and give: verdict, the one key insight the problem tested, and (if wrong) what to watch for. `record_learning` for the concept(s) tested. Then **pause**: ask whether they want another, a harder one, a different topic, or to stop. Don't auto-advance.
 
 Keep a light tally across the session (e.g. `3 done · 2 clean · 1 with hints`).
+
+For problems with working (math, physics, circuits), use the solve panel (`ask_solve`) with the givens, target and 2–3 graded hints, so every line gets checked.

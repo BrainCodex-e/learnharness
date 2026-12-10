@@ -28,6 +28,7 @@ class Skill:
     source: str  # "builtin" or "user"
     path: Path
     probe: bool = False  # start by measuring what the learner knows
+    blurb: str = ""  # one short line: what this mode changes (shown under the mode button)
 
 
 def parse_skill(path: Path, source: str) -> Skill | None:
@@ -56,7 +57,13 @@ def parse_skill(path: Path, source: str) -> Skill | None:
         source=source,
         path=path,
         probe=str(meta.get("probe", "")).lower() in ("true", "yes", "1"),
+        blurb=str(meta.get("blurb") or "").strip() or _first_clause(str(meta.get("description") or "")),
     )
+
+
+def _first_clause(d: str) -> str:
+    d = d.strip().split(". ")[0].split(":")[0]
+    return d if len(d) <= 60 else d[:57].rsplit(" ", 1)[0] + "…"
 
 
 def load_skills(builtin_dir: Path, user_dir: Path) -> dict[str, Skill]:

@@ -2,6 +2,7 @@
 name: cheatsheet
 command: cheatsheet
 description: Build a verified formula/cheat sheet for a topic or exam, in your lecturer's notation, saved to your notes.
+blurb: "A verified formula sheet in your lecturer's notation"
 ---
 # Cheat sheet
 

@@ -2,6 +2,7 @@
 name: intuition
 command: intuition
 description: Build physical/geometric intuition for something you can compute but don't "feel", with plots and analogies.
+blurb: "Plots and analogies so you *feel* the math"
 ---
 # Intuition
 
