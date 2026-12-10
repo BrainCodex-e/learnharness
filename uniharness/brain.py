@@ -309,6 +309,21 @@ class Brain:
                 "leads_to": [{"why": c.get("why", ""), "id": c["conclusion"], "statement": st(c["conclusion"])} for c in leads],
             }
 
+    def retag_session(self, session_id: str, old: str | None, new: str) -> int:
+        """Nodes learned in one session move from course `old` to `new` (keeping other courses' tags)."""
+        n_moved = 0
+        with self.lock:
+            for n in self.nodes.values():
+                if any(src.get("type") == "session" and src.get("ref") == session_id for src in n["sources"]):
+                    cs = [c for c in n["courses"] if c != old]
+                    if new not in cs:
+                        cs.append(new)
+                    n["courses"] = cs
+                    n_moved += 1
+            if n_moved:
+                self.save()
+        return n_moved
+
     def session_nodes(self, session_id: str) -> list[dict]:
         with self.lock:
             out = [

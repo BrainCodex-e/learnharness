@@ -123,6 +123,44 @@ The planning rules live in `uniharness/prompts/base.md` ("The plan"), and the mo
 
 Guard rails: during the opening probe, the tutor can only ask questions. It can't plan, teach or write to memory until it has finished assessing you. Until you confirm the plan, it can't start teaching from it. Extracted memory runs through an **identity auditor**, which checks that "the same fact" really is the same fact before merging.
 
+## Getting things done: homework, exams, Lemida, phone
+
+### 🎓 Lemida (Bar-Ilan's Moodle), or any Moodle site
+Click **🎓 Lemida** in the sidebar (next to *+ files*) and connect once, with one of:
+- **Username & password.** The password is sent only from this app, on your computer, to Lemida, once, to get an app token. It's never saved; only the token is kept, in `data/lemida.json`.
+- **A token** from Lemida → your profile → Preferences → *Security keys* (the "Moodle mobile web service" key).
+- **The single sign-on link**, if Lemida signs you in through a university page (instructions in the dialog).
+
+Then pick which Lemida courses to sync and where each one goes (an existing course, or a new one). Every 6 hours (and on *Sync now*):
+- new and changed **course files** (PDFs, notes, homework, past exams, code; not recordings) download into `data/courses/<course>/materials/lemida/<section>/` and are **added to memory**;
+- **assignments** (with their text and attached files) and **quiz deadlines** appear under **Upcoming**, and the tutor knows about them.
+
+It uses Moodle's official web-service API (the one the Moodle phone app uses). If a site has that API switched off for students, the dialog says so; you can still add files by hand.
+
+### 📥 Homework agent (`/homework`)
+Click a deadline under **Upcoming**, attach an assignment PDF, or just type `/homework`. The tutor:
+1. splits the assignment into its problems, with honest time estimates and the concepts each one tests;
+2. spreads them over the days before the deadline in ~45-minute sittings, keeping the last day for `/verify` (you get a checklist and a day-by-day plan; progress shows in the sidebar);
+3. coaches each problem: the solve panel for calculations, Socratic hints, and teaching the idea on a *different* example when you're stuck.
+
+**It never writes a solution you could hand in.** It's there to make *you* able to solve it.
+
+### 📝 Past exams and timed mock exams (`/mock`)
+The tutor reads the course's past exams (files named like *exam*, *moed*, *מבחן*, *בחינה*, *מועד*…) and shows **what the exams actually test**: topics by share of points, next to your own mastery, plus typical questions and question types. Then it writes a **mock exam** in your lecturer's style (new questions, answers checked first) and starts a **countdown**. Hints, side questions and feedback are off until you submit (or time runs out). Then you get points per question, what cost you the most, and a focus list.
+
+### 📱 Phone buddy (Telegram)
+Click **📱** in the top bar. Make a bot with @BotFather (30 seconds), paste its token, and press Start in the bot. From then on:
+- `/review`: due flashcards with Show / Again / Hard / Good / Easy buttons (the same deck and spaced repetition as the app)
+- `/due`: deadlines, homework and review count
+- anything else: ask your tutor, with the same memory (it's a "📱 Phone" session in History; math comes as Unicode, since Telegram can't render LaTeX)
+- one **daily nudge** at a time you choose, *only* when something's actually due
+
+The bot runs from this computer (no server anywhere), and only answers the one chat you paired with a one-time code.
+
+### Nothing gets lost
+- **Automatic wrap-up.** Starting a new session, switching sessions, closing the tab, or 20 quiet minutes wraps the old session up in the background: the rest of what you learned goes into memory, and a two-line summary is saved for next time. `/done` still works too.
+- **General course.** If you study with no course picked, the session is filed under **General**, so mastery, reviews and plans still count. Switch to the real course later (`/course Signals`, or the tutor does it) and that session's progress moves with it.
+
 ## Memory: one graph (graph RAG)
 
 Everything UniHarness remembers is **one graph**, which it calls the brain:

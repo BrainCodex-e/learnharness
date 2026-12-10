@@ -34,6 +34,9 @@ class Session:
     focus_started_at: float = field(default_factory=time.time)  # for break reminders
     usage: dict = field(default_factory=lambda: Usage().to_dict())
     ended: bool = False
+    wrapped_upto: int = 0  # messages before this index have been wrapped up (memory + summary)
+    channel: str | None = None  # "phone" for the Telegram buddy's session
+    exam: dict | None = None  # timed mock exam in progress: {started, minutes, ends, questions, submitted}
 
     # --- persistence -----------------------------------------------------
     def path(self, sessions_dir: Path) -> Path:

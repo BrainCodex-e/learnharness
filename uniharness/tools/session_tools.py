@@ -12,7 +12,12 @@ def t_set_course(args, ctx: ToolContext) -> ToolResult:
     if not slug:
         names = ", ".join(c["slug"] for c in ctx.materials.courses()) or "none yet"
         return ToolResult(f"No course matches '{args['course']}'. Existing: {names}. Use create_course.", is_error=True)
+    old = ctx.session.course
     ctx.session.course = slug
+    if old == "general" and slug != "general":  # progress made under General moves with the session
+        ctx.learner.move_session(ctx.session.id, old, slug)
+        if ctx.brain is not None:
+            ctx.brain.retag_session(ctx.session.id, old, slug)
     return ToolResult(f"Active course: {slug}. Its conventions and learner model are now in your context.", summary=slug, state_changed=True)
 
 

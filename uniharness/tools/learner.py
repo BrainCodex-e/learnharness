@@ -26,6 +26,12 @@ def status_of(m: float) -> str:
     return "solid" if m >= 0.75 else "learning" if m >= 0.4 else "shaky"
 
 
+def json_copy(x):
+    import json as _j
+
+    return _j.loads(_j.dumps(x))
+
+
 class LearnerModel:
     _instances: dict = {}
     _cls_lock = threading.Lock()
@@ -126,6 +132,33 @@ class LearnerModel:
             c["misconceptions"] = (c["misconceptions"] + [misconception])[-6:]
         self.save()
         return c
+
+    def move_session(self, session_id: str, old: str, new: str) -> int:
+        """Re-file what one session taught from course `old` (e.g. General) into course `new`."""
+        moved = 0
+        with self.lock:
+            src = self.course(old)["concepts"]
+            dst = self.course(new)["concepts"]
+            for key in list(src):
+                c = src[key]
+                mine = [e for e in c.get("evidence", []) if e.get("s") == session_id]
+                if not mine:
+                    continue
+                if key not in dst:
+                    dst[key] = json_copy(c)
+                    dst[key]["evidence"] = mine
+                else:
+                    d = dst[key]
+                    d["evidence"] = (d.get("evidence", []) + mine)[-12:]
+                    d["misconceptions"] = list(dict.fromkeys(d.get("misconceptions", []) + c.get("misconceptions", [])))[-6:]
+                if len(mine) == len(c.get("evidence", [])):
+                    del src[key]  # it only came from this session
+                moved += 1
+            ss = [x for x in self.course(old)["sessions"] if x.get("session") == session_id]
+            self.course(old)["sessions"] = [x for x in self.course(old)["sessions"] if x.get("session") != session_id]
+            self.course(new)["sessions"] = (self.course(new)["sessions"] + ss)[-20:]
+            self.save()
+        return moved
 
     def resolve_misconception(self, slug: str, concept: str, text: str) -> bool:
         c = self.course(slug)["concepts"].get(slugify(concept))

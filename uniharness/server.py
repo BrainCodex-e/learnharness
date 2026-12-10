@@ -65,8 +65,54 @@ def create_app(cfg: Config, make_llm, make_brain=None, managed: bool = False) ->
     def sessions():
         return Session.list(cfg.sessions_dir)
 
+    wrapping: set = set()
+    wrap_lock = threading.Lock()
+
+    def wrap_async(sid: str | None):
+        """Wrap a session up in the background (memory + summary), unless it's busy right now."""
+        if not sid or sid not in agents:
+            return
+
+        with wrap_lock:
+            if sid in wrapping:
+                return
+            wrapping.add(sid)
+
+        def work():  # doesn't hold the chat lock: wrap_up works on a snapshot, so you can keep chatting
+            try:
+                agents[sid].wrap_up()
+            except Exception:
+                import traceback
+
+                traceback.print_exc()
+            finally:
+                with wrap_lock:
+                    wrapping.discard(sid)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def idle_wrapper():
+        import time as _t
+
+        while True:
+            _t.sleep(120)
+            for sid, a in list(agents.items()):
+                s = a.session
+                if s.wrapped_upto < len(s.messages) and _t.time() - s.last_active > 20 * 60:
+                    wrap_async(sid)
+
+    if managed:  # the real app: wrap sessions that have gone quiet for 20 minutes
+        threading.Thread(target=idle_wrapper, daemon=True).start()
+
+    @app.post("/api/sessions/{sid}/wrap")
+    def wrap(sid: str):
+        get_agent(sid)
+        wrap_async(sid)
+        return {"ok": True}
+
     @app.post("/api/sessions")
-    def new_session(course: str | None = Form(None)):
+    def new_session(course: str | None = Form(None), prev: str | None = Form(None)):
+        wrap_async(prev)
         try:
             a = Agent(cfg, llm(), brain_llm=brain_llm())
         except Exception as e:
@@ -187,6 +233,8 @@ def create_app(cfg: Config, make_llm, make_brain=None, managed: bool = False) ->
     @app.post("/api/sessions/{sid}/solve/{qid}/hint")
     def solve_hint(sid: str, qid: str):
         a, q = _solve_q(sid, qid)
+        if a.exam_active():
+            raise HTTPException(403, "No hints during the exam.")
         hints = q.get("hints") or []
         k = q.get("hints_used", 0)
         if k >= len(hints):
@@ -238,6 +286,8 @@ def create_app(cfg: Config, make_llm, make_brain=None, managed: bool = False) ->
         import asyncio
 
         a = get_agent(sid)
+        if a.exam_active():
+            raise HTTPException(403, "Side questions are off during the exam.")
         q = ((await request.json()).get("question") or "").strip()
         if not q:
             raise HTTPException(400)
@@ -390,6 +440,195 @@ def create_app(cfg: Config, make_llm, make_brain=None, managed: bool = False) ->
     @app.get("/api/brain/jobs")
     def brain_jobs():
         return jobs.list()
+
+    # ------------------------------------------------------------------ Lemida (Moodle)
+    from .moodle import Lemida, MoodleError, sso_launch_url, token_from_password, token_from_sso_link, upcoming_deadlines
+    from .tools.learner import LearnerModel
+
+    lemida_client = {"c": None}  # tests inject an httpx client pointed at a fake Moodle
+
+    def lemida() -> Lemida:
+        return Lemida(cfg, lemida_client["c"])
+
+    app.state.lemida_client = lemida_client
+
+    @app.get("/api/lemida")
+    def lemida_status():
+        st = lemida().status()
+        st["sso_url"] = sso_launch_url(st["site"])
+        return st
+
+    @app.post("/api/lemida/connect")
+    async def lemida_connect(request: Request):
+        import asyncio
+
+        body = await request.json()
+        site = body.get("site") or "https://lemida.biu.ac.il"
+
+        def work():
+            if body.get("token"):
+                tok = body["token"].strip()
+            elif body.get("sso"):
+                tok = token_from_sso_link(body["sso"])
+            elif body.get("username") and body.get("password"):  # used once to get a token; never stored
+                import httpx
+
+                tok = token_from_password(site, body["username"], body["password"], lemida_client["c"] or httpx.Client(timeout=30, follow_redirects=True))
+            else:
+                raise MoodleError("Give a username and password, a token, or the sign-in link.")
+            return lemida().connect(site, tok)
+
+        try:
+            return await asyncio.to_thread(work)
+        except MoodleError as e:
+            raise HTTPException(400, str(e))
+        except Exception as e:
+            raise HTTPException(502, f"Couldn't reach {site}: {e}")
+
+    @app.delete("/api/lemida")
+    def lemida_disconnect():
+        lemida().disconnect()
+        return {"ok": True}
+
+    @app.get("/api/lemida/courses")
+    async def lemida_courses():
+        import asyncio
+
+        L, mats = lemida(), Materials(cfg.courses_dir)
+        try:
+            cs = await asyncio.to_thread(lambda: L.api().courses())
+        except MoodleError as e:
+            raise HTTPException(400, str(e))
+        mapping = L.state.get("mapping", {})
+        for c in cs:
+            c["mapped"] = mapping.get(str(c["id"]), "")
+            c["suggest"] = mats.resolve(c["name"]) or mats.resolve(c["short"]) or ""
+        return {"courses": cs, "uh_courses": mats.courses()}
+
+    @app.put("/api/lemida/mapping")
+    async def lemida_mapping(request: Request):
+        body = await request.json()
+        mats, L = Materials(cfg.courses_dir), lemida()
+        mapping = {}
+        for cid, v in (body.get("mapping") or {}).items():
+            if not v:
+                continue
+            if v.startswith("new:"):  # create a UniHarness course named after the Lemida course
+                v = mats.resolve(v[4:]) or mats.create(v[4:])
+            mapping[cid] = v
+        L.set_mapping(mapping)
+        return L.status()
+
+    def run_lemida_sync(jid: str):
+        L, mats = lemida(), Materials(cfg.courses_dir)
+        learner = LearnerModel.shared(cfg.learner_path)
+        try:
+            res = L.sync(mats, learner, progress=lambda i, n, name: jobs.update(jid, message=f"Lemida: {name}", done=i, total=n))
+            new = sum(len(v) for v in res["files"].values())
+            msg = f"Lemida: {new} new file(s), {res['deadlines']} deadline(s)" + (f", {len(res['errors'])} problem(s)" if res["errors"] else "")
+            jobs.update(jid, message=msg)
+            for slug in res["files"]:  # straight into memory
+                files = unimported_files(brain(), mats, slug)
+                if files:
+                    jobs.update(jid, message=msg + f" · adding {slug} to memory")
+                    import_files(brain_llm(), brain(), mats, slug, files)
+            jobs.update(jid, status="done", message=msg)
+        except MoodleError as e:
+            jobs.update(jid, status="error", message=f"Lemida: {e}")
+        except Exception as e:
+            jobs.update(jid, status="error", message=f"Lemida sync failed: {e}")
+
+    @app.post("/api/lemida/sync")
+    def lemida_sync():
+        if not lemida().connected:
+            raise HTTPException(400, "Not connected to Lemida.")
+        jid = jobs.start("Lemida sync", 1)
+        threading.Thread(target=run_lemida_sync, args=(jid,), daemon=True).start()
+        return {"job": jid}
+
+    def lemida_auto():
+        import time as _t
+
+        _t.sleep(30)
+        while True:
+            L = lemida()
+            if L.connected and L.state.get("mapping") and _t.time() - (L.state.get("last_sync") or 0) > 6 * 3600:
+                run_lemida_sync(jobs.start("Lemida sync (auto)", 1))
+            _t.sleep(15 * 60)
+
+    if managed:
+        threading.Thread(target=lemida_auto, daemon=True).start()
+
+    # ------------------------------------------------------------------ 📱 phone buddy (Telegram)
+    from .telegram import PhoneBuddy
+
+    phone_lock = threading.Lock()
+
+    def ask_from_phone(text: str) -> str:
+        """Phone messages go to one long-running '📱 Phone' session, with the same memory as the app."""
+        with phone_lock:
+            P = phone["bot"]
+            sid = P.state.get("session")
+            a = None
+            if sid:
+                try:
+                    a = get_agent(sid)
+                except HTTPException:
+                    a = None
+            if a is None:
+                a = Agent(cfg, llm(), brain_llm=brain_llm())
+                a.session.title, a.session.channel = "📱 Phone", "phone"
+                a.session.save(cfg.sessions_dir)
+                agents[a.session.id] = a
+                locks[a.session.id] = threading.Lock()
+                P.state["session"] = a.session.id
+                P.save()
+            out, err = [], None
+            for ev in a.send(text):
+                if ev["type"] == "text":
+                    out.append(ev["text"])
+                elif ev["type"] == "error":
+                    err = ev.get("message")
+            return "".join(out).strip() or (f"⚠ {err}" if err else "(no answer)")
+
+    phone = {"bot": PhoneBuddy(cfg, ask_from_phone)}
+    app.state.phone = phone
+    if managed and phone["bot"].configured:
+        phone["bot"].start()
+
+    @app.get("/api/phone")
+    def phone_status():
+        return phone["bot"].status()
+
+    @app.post("/api/phone")
+    async def phone_setup(request: Request):
+        import asyncio
+
+        body = await request.json()
+        P = phone["bot"]
+        try:
+            if body.get("token"):
+                P.stop.set()
+                P = phone["bot"] = PhoneBuddy(cfg, ask_from_phone, client=P.c if not managed else None, api=P.api)
+                await asyncio.to_thread(P.configure, body["token"], body.get("daily_time") or "19:00")
+                if managed:
+                    P.start()
+            elif body.get("daily_time"):
+                P.set_daily(body["daily_time"])
+        except (RuntimeError, ValueError) as e:
+            raise HTTPException(400, str(e))
+        except Exception as e:
+            raise HTTPException(502, f"Couldn't reach Telegram: {e}")
+        return P.status()
+
+    @app.delete("/api/phone")
+    def phone_forget():
+        phone["bot"].forget()
+        return {"ok": True}
+
+    @app.get("/api/deadlines")
+    def deadlines(days: int = 21, course: str | None = None):
+        return upcoming_deadlines(LearnerModel.shared(cfg.learner_path), days, course)
 
     # ------------------------------------------------------------------ agents
     from . import backends as B

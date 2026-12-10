@@ -55,11 +55,12 @@ def obj(properties: dict, required: list[str] | None = None) -> dict:
 
 
 def all_tools() -> list[Tool]:
-    from . import brain_tools, interaction_tools, learner, materials, optics_tools, plan_tools, python_exec, session_tools, web_tools
+    from . import brain_tools, interaction_tools, learner, materials, optics_tools, plan_tools, python_exec, session_tools, study_tools, web_tools
 
     return [
         *interaction_tools.TOOLS,
         *optics_tools.TOOLS,
+        *study_tools.TOOLS,
         *plan_tools.TOOLS,
         *brain_tools.TOOLS,
         *web_tools.TOOLS,

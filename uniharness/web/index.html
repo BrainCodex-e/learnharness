@@ -231,6 +231,33 @@ math-field.mfield:focus-within{border-color:var(--accent);outline:none}
 .democard iframe{width:100%;border:0;background:#fff;display:block;resize:vertical}
 .micbtn.on{color:var(--bad);animation:brainpulse 1.2s infinite}
 
+/* ---------- upcoming, Lemida, exam ---------- */
+.upcoming{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px}
+.upcoming li{border:1px solid var(--line);border-radius:9px;padding:6px 8px;cursor:pointer;font-size:13px;background:var(--panel)}
+.upcoming li:hover{border-color:var(--accent)}
+.upcoming .ut{display:flex;justify-content:space-between;gap:6px}
+.upcoming .ud{font-size:11.5px;color:var(--muted);white-space:nowrap}
+.upcoming .ud.soon{color:var(--bad);font-weight:600}
+.upcoming .ub{height:4px;background:var(--line);border-radius:3px;margin-top:5px;overflow:hidden}
+.upcoming .ub i{display:block;height:100%;background:var(--accent)}
+.sec h4 span a{margin-left:0}
+#lemDlg{width:min(720px,96vw)}
+#phoneDlg{width:min(560px,94vw)}
+.steps-ol{padding-left:20px;line-height:1.6}
+.steps-ol code{font-size:12.5px}
+.lemtabs{display:flex;gap:4px;margin:10px 0}
+.lemtabs button{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:4px 10px;font-size:13px;color:var(--ink)}
+.lemtabs button.sel{background:var(--accent);color:#fff;border-color:var(--accent)}
+.lemform{display:grid;gap:8px}
+.lemform input,.lemform textarea{border:1px solid var(--line);border-radius:9px;padding:8px 10px;font:inherit;background:var(--panel);color:var(--ink)}
+.lemrow{display:grid;grid-template-columns:1fr 220px;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
+.lemrow select{border:1px solid var(--line);border-radius:8px;padding:5px;background:var(--panel);color:var(--ink)}
+#examBar{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:40;display:flex;gap:14px;align-items:center;background:var(--panel);border:2px solid var(--bad);border-radius:999px;padding:6px 8px 6px 18px;box-shadow:0 8px 30px rgba(0,0,0,.15);font-size:14px}
+#examBar[hidden]{display:none}
+#examLeft{font-variant-numeric:tabular-nums;font-size:18px}
+body.exam .hintbtn,body.exam #sideBtn,body.exam .sstuck,body.exam #askAside{display:none!important}
+.qcard .examsaved{color:var(--muted);font-size:13px}
+
 /* ---------- equation editor ---------- */
 #eqDlg{width:min(760px,96vw)}
 .eqtabs{display:flex;gap:4px;margin:10px 0 6px;flex-wrap:wrap}
@@ -373,7 +400,7 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-
     <div class="brand"><b>Uni<span>Harness</span></b><button class="btn primary" id="newBtn" title="New session (Ctrl+K)">+ New</button></div>
 
     <div class="sec">
-      <h4>Course <a id="uploadLink" title="Add lecture PDFs, homework, photos">+ files</a></h4>
+      <h4>Course <span><a id="lemidaLink" title="Connect Bar-Ilan Lemida (Moodle): files and deadlines sync automatically">🎓 Lemida</a> · <a id="uploadLink" title="Add lecture PDFs, homework, photos">+ files</a></span></h4>
       <select id="courseSel"></select>
       <input type="file" id="uploadInput" multiple hidden>
     </div>
@@ -381,6 +408,11 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-
     <div class="sec">
       <h4>Modes <a id="normalLink">normal</a></h4>
       <div class="modes" id="modes"></div>
+    </div>
+
+    <div class="sec" id="upSec" hidden>
+      <h4>Upcoming <a id="upAll" title="Plan homework with the tutor">📥 homework</a></h4>
+      <ul class="upcoming" id="upList"></ul>
     </div>
 
     <div class="sec plan" id="planSec" hidden>
@@ -422,6 +454,7 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-
       <span class="badge course" id="courseBadge" hidden></span>
       <span class="badge probe" id="probeBadge" hidden>🔍 measuring what you know</span>
       <button class="badge" id="modeBadge" hidden title="Click to leave this mode"></button>
+      <button class="btn" id="phoneBtn" title="Phone buddy: reviews, deadlines and questions in Telegram">📱</button>
       <button class="btn" id="fcBtn" title="Flashcards due for review">🃏 <span id="fcCount">0</span></button>
       <button class="btn" id="sideBtn" title="Ask a quick side question without derailing the lesson">💬 Aside</button>
       <button class="btn" id="planBtn" hidden title="Your learning plan map">🗺 <span id="planCount"></span></button>
@@ -472,6 +505,20 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-
   </main>
 </div>
 <div class="drop" id="drop">Drop files to attach</div>
+
+<div id="examBar" hidden><span id="examTitle">📝 Mock exam</span><b id="examLeft">--:--</b><span class="muted" id="examInfo"></span><button class="btn primary" id="examSubmit">Submit exam</button></div>
+
+<dialog id="phoneDlg">
+  <div style="display:flex;justify-content:space-between;align-items:center"><b>📱 Phone buddy</b><span class="muted" id="phoneState"></span></div>
+  <div id="phoneBody"></div>
+  <div class="row"><span class="muted" id="phoneMsg" style="margin-right:auto;font-size:12.5px"></span><button class="btn" id="phoneClose">Close</button></div>
+</dialog>
+
+<dialog id="lemDlg">
+  <div style="display:flex;justify-content:space-between;align-items:center"><b>🎓 Lemida</b><span class="muted" id="lemWho"></span></div>
+  <div id="lemBody"></div>
+  <div class="row"><span class="muted" id="lemMsg" style="margin-right:auto;font-size:12.5px"></span><button class="btn" id="lemClose">Close</button></div>
+</dialog>
 
 <div id="sidePanel"><div class="sh"><span>💬 Side questions <span class="muted" style="font-weight:400">· outside the lesson</span></span><button class="iconbtn" id="sideClose">✕</button></div>
   <div id="sideList"></div>
@@ -685,6 +732,7 @@ function applyState(st){
   if (st.agent) $("#agentName").textContent = st.agent;
   if (st.recall) onRecall(st.recall);
   if (st.flashcards) $("#fcCount").textContent = st.flashcards.due;
+  renderUpcoming(st); renderExam(st.exam);
   if (document.body.classList.contains("sideopen")) renderSide(st.side);
   const lk = st.session_knowledge || [];
   $("#learnedSec").hidden = !lk.length;
@@ -749,15 +797,15 @@ async function loadHistory(){
   document.querySelectorAll("#hist li").forEach(li => li.onclick = () => openSession(li.dataset.id));
 }
 async function loadSkills(){
-  const ORDER = ["teach-me","practice","grill-me","verify","quick","unstuck","research","explain-lecture","exam-plan","code-training","flashcards","feynman","intuition","cheatsheet"];
+  const ORDER = ["teach-me","homework","practice","mock-exam","grill-me","verify","quick","unstuck","research","explain-lecture","exam-plan","code-training","flashcards","feynman","intuition","cheatsheet"];
   state.skills = (await (await fetch("/api/skills")).json()).sort((a, b) => {
     const ia = ORDER.indexOf(a.name), ib = ORDER.indexOf(b.name);
     return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.name.localeCompare(b.name); });
-  const icons = {"code-training":"💻","flashcards":"🃏","research":"🌐","teach-me":"📖","grill-me":"🔥","practice":"🏋️","verify":"✅","explain-lecture":"🎓","exam-plan":"📅","quick":"⚡","feynman":"🗣️","unstuck":"🪜","cheatsheet":"📝","intuition":"💡"};
+  const icons = {"homework":"📥","mock-exam":"📝","code-training":"💻","flashcards":"🃏","research":"🌐","teach-me":"📖","grill-me":"🔥","practice":"🏋️","verify":"✅","explain-lecture":"🎓","exam-plan":"📅","quick":"⚡","feynman":"🗣️","unstuck":"🪜","cheatsheet":"📝","intuition":"💡"};
   $("#modes").innerHTML = state.skills.map(s =>
     `<button class="mode" data-name="${s.name}" data-cmd="${s.command}" title="${esc(s.description)}"><span class="mname">${icons[s.name] || "✨"} ${esc(s.name.replace(/-/g," "))}</span><span class="mblurb">${esc((s.blurb || "").replace(/\*/g, ""))}</span><small>/${s.command}</small></button>`).join("");
   document.querySelectorAll(".mode").forEach(b => b.onclick = () => {
-    const needsTopic = !["quick","verify","exam"].includes(b.dataset.cmd);
+    const needsTopic = !["quick","verify","exam","homework","mock"].includes(b.dataset.cmd);
     if (needsTopic) setInput(`/${b.dataset.cmd} `); else send(`/${b.dataset.cmd}`);
   });
 }
@@ -765,12 +813,14 @@ async function loadSkills(){
 /* ---------------- sessions ---------------- */
 async function openSession(id){
   closeBrain();
+  if (state.sid && state.sid !== id) fetch(`/api/sessions/${state.sid}/wrap`, { method:"POST" }).catch(() => {});  // wrap the one you're leaving
   const r = await fetch(`/api/sessions/${id}`); if (!r.ok) return newSession();
   const d = await r.json(); state.sid = id; localStorage.setItem("uh_sid", id);
   applyState(d.state); renderTranscript(d.transcript);
 }
 async function newSession(){
   const fd = new FormData(); const c = state.st && state.st.course; if (c) fd.append("course", c);
+  if (state.sid) fd.append("prev", state.sid);  // the session you're leaving gets wrapped up in the background
   const r = await fetch("/api/sessions", { method:"POST", body:fd });
   if (!r.ok){ $("#thread").innerHTML = `<div class="errbox">${esc((await r.json()).detail || "Could not start")}</div>`; return; }
   const d = await r.json(); state.sid = d.state.id; localStorage.setItem("uh_sid", state.sid);
@@ -816,7 +866,9 @@ async function send(textOverride, opts = {}){
           const c = chips[ev.id];
           if (c){ const p = { ...c.ev, ...ev, pending:false }; const n = (p.question && p.ok) ? questionCard(p.question) : (p.demo && p.ok) ? demoCard(p.demo) : (p.name === "plan_init" && p.ok) ? planCardEl(p) : p.card ? cardEl(p.card) : QUIET.has(p.name) ? quietTag(p) : toolChip(p); c.el.replaceWith(n); c.el = n; }
           scrollDown();
-        } else if (ev.type === "answered"){ const qc = document.querySelector(`.qcard[data-qid="${ev.qid}"]`); if (qc && qc.applyFeedback) qc.applyFeedback(ev.verdict, ev.feedback); }
+        } else if (ev.type === "answered"){ const qc = document.querySelector(`.qcard[data-qid="${ev.qid}"]`);
+          if (ev.exam){ if (qc){ const f = qc.querySelector(".qfoot"); f && f.insertAdjacentHTML("afterbegin", `<span class="examsaved">✓ saved, graded when you submit</span>`); } }
+          else if (qc && qc.applyFeedback) qc.applyFeedback(ev.verdict, ev.feedback); }
         else if (ev.type === "state") applyState(ev.state);
         else if (ev.type === "error"){ const e = document.createElement("div"); e.className = "errbox"; e.textContent = ev.message; bubble.insertBefore(e, typing); }
       }
@@ -877,6 +929,7 @@ window.addEventListener("drop", e => { e.preventDefault(); dragN = 0; $("#drop")
 
 /* ---------------- sidebar actions ---------------- */
 $("#newBtn").onclick = newSession;
+window.addEventListener("pagehide", () => { if (state.sid) navigator.sendBeacon(`/api/sessions/${state.sid}/wrap`); });
 $("#courseSel").onchange = async e => {
   let v = e.target.value;
   if (v === "__new"){
@@ -1289,7 +1342,7 @@ const ROLE = { probe:"Where are you?", predict:"Predict first", check:"Check", r
 function questionCard(q){
   if (["parsons","fill","predict"].includes(q.kind)) return codeTrainCard(q);
   if (q.kind === "solve") return solveCard(q);
-  const c = document.createElement("div"); c.className = "qcard" + (q.answer ? " qdone" : "");
+  const c = document.createElement("div"); c.className = "qcard" + (q.answer ? " qdone" : ""); c.dataset.qid = q.id;
   const A = q.answer || {}; let sel = A.choice ?? null, conf = A.confidence ?? null;
   const head = q.kind === "code" ? "💻 Coding question" : (ROLE[q.role] || "Question");
   let html = `<div class="qhead">${head}</div><div class="qprompt md">${renderMd(q.prompt)}</div>`;
@@ -1340,6 +1393,148 @@ function questionCard(q){
 function mathTitle(t){  // titles with $…$ show the math, not the LaTeX
   return esc(t).replace(/\$([^$]+)\$?/g, (m, b) => { try { return katex.renderToString(b.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">"), { throwOnError:false }); } catch (e) { return m; } });
 }
+/* ---------------- upcoming: homework & deadlines ---------------- */
+function dueText(t){
+  if (!t) return { txt:"", soon:false }; const h = (t * 1000 - Date.now()) / 3600000;
+  const txt = h < 0 ? "overdue" : h < 24 ? `in ${Math.max(1, Math.round(h))} h` : `in ${Math.round(h / 24)} d`;
+  return { txt, soon: h < 48 };
+}
+function renderUpcoming(st){
+  const hws = st.homework || [], dls = (st.deadlines || []).filter(d => !d.homework || !hws.some(h => h.id === d.homework));
+  $("#upSec").hidden = !hws.length && !dls.length;
+  const cname = slug => ((st.courses || []).find(c => c.slug === slug) || {}).name || slug;
+  $("#upList").innerHTML = hws.map(h => { const d = dueText(h.due); return `<li data-cmd="/homework ${esc(h.id)}" data-course="${esc(h.course)}" title="Continue this homework">
+      <div class="ut"><span>📥 ${esc(h.title)}</span><span class="ud ${d.soon ? "soon" : ""}">${d.txt}</span></div>
+      <div class="muted" style="font-size:11.5px">${esc(cname(h.course))} · ${h.done}/${h.total} problems</div><div class="ub"><i style="width:${Math.round(100 * h.done / h.total)}%"></i></div></li>`; }).join("")
+    + dls.map(d => { const x = dueText(d.due); return `<li data-cmd="/homework ${esc(d.id)}" data-course="${esc(d.course)}" title="Plan this with the homework agent">
+      <div class="ut"><span>${d.kind === "quiz" ? "📝" : "📌"} ${esc(d.title)}</span><span class="ud ${x.soon ? "soon" : ""}">${x.txt}</span></div>
+      <div class="muted" style="font-size:11.5px">${esc(cname(d.course))}</div></li>`; }).join("");
+  document.querySelectorAll("#upList li").forEach(li => li.onclick = async () => {
+    if (state.st && state.st.course !== li.dataset.course) await send(`/course ${li.dataset.course}`);
+    send(li.dataset.cmd);
+  });
+}
+$("#upAll").onclick = () => send("/homework");
+
+/* ---------------- mock exam banner ---------------- */
+let examTimer = null;
+function renderExam(e){
+  const on = e && !e.finished; document.body.classList.toggle("exam", !!on); $("#examBar").hidden = !on;
+  clearInterval(examTimer); if (!on) return;
+  $("#examTitle").textContent = "📝 " + (e.title || "Mock exam");
+  const tick = () => {
+    const left = Math.round(e.ends - Date.now() / 1000);
+    $("#examLeft").textContent = left > 0 ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : "0:00";
+    $("#examLeft").style.color = left < 300 ? "var(--bad)" : "";
+    if (left <= 0){ clearInterval(examTimer); if (!state.busy) send("/finish"); else setTimeout(() => send("/finish"), 3000); }
+  };
+  tick(); examTimer = setInterval(tick, 1000);
+  const qs = document.querySelectorAll(".qcard"), done = document.querySelectorAll(".qcard.qdone");
+  $("#examInfo").textContent = `${done.length}/${qs.length} answered`;
+}
+$("#examSubmit").onclick = () => { if (confirm("Submit the exam now? Unanswered questions get 0.")) send("/finish"); };
+
+/* ---------------- Lemida (Bar-Ilan Moodle) ---------------- */
+async function openLemida(){
+  $("#lemDlg").showModal(); $("#lemMsg").textContent = "";
+  const st = await (await fetch("/api/lemida")).json();
+  $("#lemWho").textContent = st.connected ? `${st.user} · ${st.sitename || st.site}` : "";
+  if (!st.connected) return lemConnectView(st);
+  lemCoursesView(st);
+}
+function lemConnectView(st){
+  let mode = "pw";
+  const body = $("#lemBody");
+  const draw = () => {
+    body.innerHTML = `<p class="muted" style="margin:8px 0">Connect once and UniHarness pulls your lecture files, homework and deadlines from Lemida every few hours, through Moodle's official app API.</p>
+      <div class="lemtabs"><button data-m="pw" class="${mode === "pw" ? "sel" : ""}">Username & password</button><button data-m="tok" class="${mode === "tok" ? "sel" : ""}">Token</button><button data-m="sso" class="${mode === "sso" ? "sel" : ""}">Single sign-on link</button></div>
+      <div class="lemform"><input id="lemSite" value="${esc(st.site || "https://lemida.biu.ac.il")}" placeholder="https://lemida.biu.ac.il">
+      ${mode === "pw" ? `<input id="lemUser" placeholder="Bar-Ilan username" autocomplete="username"><input id="lemPw" type="password" placeholder="Password" autocomplete="current-password">
+        <div class="muted" style="font-size:12.5px">🔒 The password goes only from this app (on your computer) to Lemida, once, to get an app token. It's never saved; only the token is kept, in <code>data/lemida.json</code>.</div>`
+      : mode === "tok" ? `<input id="lemTok" placeholder="Paste a token">
+        <div class="muted" style="font-size:12.5px">In Lemida: your profile → Preferences → <b>Security keys</b>, then copy the key for “Moodle mobile web service”. If it isn't listed, sign in once with the Moodle app on your phone.</div>`
+      : `<div class="muted" style="font-size:12.5px">If Lemida signs you in through a university page: <a href="${esc(st.sso_url)}" target="_blank" rel="noopener">open this link</a> and sign in. Your browser will then try to open <code>moodlemobile://token=…</code>. Copy that link (in Chrome: DevTools → Network, or the address in the “open app?” prompt) and paste it here.</div>
+        <textarea id="lemSso" rows="2" placeholder="moodlemobile://token=…"></textarea>`}
+      <button class="btn primary" id="lemGo">Connect</button></div>`;
+    body.querySelectorAll(".lemtabs button").forEach(b => b.onclick = () => { mode = b.dataset.m; draw(); });
+    $("#lemGo").onclick = async () => {
+      const req = { site: $("#lemSite").value.trim() };
+      if (mode === "pw"){ req.username = $("#lemUser").value.trim(); req.password = $("#lemPw").value; }
+      if (mode === "tok") req.token = $("#lemTok").value.trim();
+      if (mode === "sso") req.sso = $("#lemSso").value.trim();
+      $("#lemMsg").textContent = "Connecting…";
+      const r = await fetch("/api/lemida/connect", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify(req) });
+      if (mode === "pw" && $("#lemPw")) $("#lemPw").value = "";
+      const d = await r.json(); if (!r.ok){ $("#lemMsg").textContent = "⚠ " + (d.detail || "failed"); return; }
+      $("#lemWho").textContent = `${d.user} · ${d.sitename || d.site}`; $("#lemMsg").textContent = "Connected ✓"; lemCoursesView(d);
+    };
+  };
+  draw();
+}
+async function lemCoursesView(st){
+  const body = $("#lemBody"); body.innerHTML = `<p class="muted">Loading your Lemida courses…</p>`;
+  const r = await fetch("/api/lemida/courses"); const d = await r.json();
+  if (!r.ok){ body.innerHTML = `<p>⚠ ${esc(d.detail || "failed")}</p><button class="btn" id="lemRe">Reconnect</button>`; $("#lemRe").onclick = () => lemConnectView(st); return; }
+  const opts = c => `<option value="">don't sync</option><option value="new:${esc(c.name)}">＋ new course “${esc(c.name.slice(0, 30))}”</option>`
+    + d.uh_courses.filter(u => u.slug !== "general").map(u => `<option value="${esc(u.slug)}">→ ${esc(u.name)}</option>`).join("");
+  const last = st.last_sync ? `Last sync ${new Date(st.last_sync * 1000).toLocaleString()} · ${st.last_result ? `${st.last_result.files} files, ${st.last_result.deadlines} deadlines` : ""}` : "Not synced yet";
+  body.innerHTML = `<p class="muted" style="margin:8px 0">Pick the Lemida courses to sync, and where each goes. Files go to the course's <code>materials/lemida/</code> folder and into memory; assignment and quiz deadlines appear under <b>Upcoming</b>.</p>
+    ${d.courses.map(c => `<div class="lemrow"><span>${esc(c.name)} <span class="muted" style="font-size:12px">${esc(c.short)}</span></span><select data-id="${c.id}">${opts(c)}</select></div>`).join("")}
+    <div class="row" style="margin-top:12px"><span class="muted" style="margin-right:auto;font-size:12.5px">${esc(last)} · syncs again every 6 h</span>
+    <button class="btn" id="lemOut">Disconnect</button><button class="btn primary" id="lemSync">Save & sync now</button></div>`;
+  body.querySelectorAll("select").forEach(sel => { const c = d.courses.find(x => String(x.id) === sel.dataset.id); sel.value = c.mapped || (c.suggest ? c.suggest : ""); });
+  $("#lemOut").onclick = async () => { await fetch("/api/lemida", { method:"DELETE" }); $("#lemWho").textContent = ""; lemConnectView(st); };
+  $("#lemSync").onclick = async () => {
+    const mapping = {}; body.querySelectorAll("select").forEach(sel => mapping[sel.dataset.id] = sel.value);
+    await fetch("/api/lemida/mapping", { method:"PUT", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ mapping }) });
+    const j = await (await fetch("/api/lemida/sync", { method:"POST" })).json();
+    $("#lemMsg").textContent = "Syncing…";
+    const poll = async () => { const js = await (await fetch("/api/brain/jobs")).json(); const x = js.find(y => y.id === j.job);
+      if (x){ $("#lemMsg").textContent = (x.status === "error" ? "⚠ " : "") + x.message; if (x.status === "running") return setTimeout(poll, 800); }
+      if (state.sid) openSession(state.sid); };
+    poll();
+  };
+}
+$("#lemidaLink").onclick = openLemida;
+
+/* ---------------- 📱 phone buddy ---------------- */
+async function openPhone(){
+  $("#phoneDlg").showModal(); $("#phoneMsg").textContent = "";
+  const st = await (await fetch("/api/phone")).json(); renderPhone(st);
+}
+function renderPhone(st){
+  const b = $("#phoneBody");
+  $("#phoneState").textContent = st.paired ? `@${st.bot} · paired ✓` : st.configured ? `@${st.bot} · waiting to pair` : "not set up";
+  if (!st.configured){
+    b.innerHTML = `<p class="muted">Your flashcards, deadlines and tutor in Telegram: review on the bus, get one gentle nudge a day when something's due, ask quick questions. It runs from this computer; the bot only ever talks to you.</p>
+      <ol class="steps-ol"><li>In Telegram, open <b>@BotFather</b> → send <code>/newbot</code> → pick any name. It gives you a token like <code>123456:ABC…</code></li>
+      <li>Paste it here:</li></ol>
+      <div class="lemform"><input id="phTok" placeholder="123456789:AA…"><label class="muted" style="font-size:13px">Daily nudge at <input id="phTime" type="time" value="19:00" style="width:auto;padding:3px 6px"></label>
+      <button class="btn primary" id="phGo">Set up</button></div>`;
+    $("#phGo").onclick = async () => { $("#phoneMsg").textContent = "Checking the token…";
+      const r = await fetch("/api/phone", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ token: $("#phTok").value.trim(), daily_time: $("#phTime").value }) });
+      const d = await r.json(); if (!r.ok) return $("#phoneMsg").textContent = "⚠ " + (d.detail || "failed"); $("#phoneMsg").textContent = ""; renderPhone(d); };
+    return;
+  }
+  if (!st.paired){
+    b.innerHTML = `<ol class="steps-ol" start="3"><li>Open <a href="${esc(st.link)}" target="_blank" rel="noopener"><b>t.me/${esc(st.bot)}</b></a> on your phone and press <b>Start</b>. Or send it <code>/start ${esc(st.pair_code)}</code></li></ol>
+      <p class="muted">The one-time code pairs the bot with your chat; everyone else is ignored. Keep this app running (that's where the bot lives).</p>
+      <div class="row"><button class="btn" id="phCheck">I pressed Start: check</button><button class="btn" id="phForget">Start over</button></div>`;
+    $("#phCheck").onclick = openPhone; $("#phForget").onclick = async () => { await fetch("/api/phone", { method:"DELETE" }); openPhone(); };
+    return;
+  }
+  b.innerHTML = `<p>✓ Paired with <b>@${esc(st.bot)}</b>${st.running ? "" : ' <span class="muted">(starts with the app)</span>'}.</p>
+    <ul class="steps-ol"><li><code>/review</code>: due flashcards with buttons</li><li><code>/due</code>: deadlines, homework, reviews</li><li>anything else: ask your tutor (same memory, “📱 Phone” session in History)</li></ul>
+    <div class="lemform"><label class="muted" style="font-size:13px">Daily nudge (only if something's due) at <input id="phTime" type="time" value="${esc(st.daily_time)}" style="width:auto;padding:3px 6px"></label></div>
+    <div class="row"><button class="btn" id="phForget">Disconnect</button><button class="btn primary" id="phSave">Save</button></div>`;
+  $("#phSave").onclick = async () => { const r = await fetch("/api/phone", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ daily_time: $("#phTime").value }) });
+    $("#phoneMsg").textContent = r.ok ? "Saved ✓" : "⚠ failed"; };
+  $("#phForget").onclick = async () => { await fetch("/api/phone", { method:"DELETE" }); openPhone(); };
+}
+$("#phoneBtn").onclick = openPhone;
+$("#phoneClose").onclick = () => $("#phoneDlg").close();
+$("#lemClose").onclick = () => $("#lemDlg").close();
+
 /* ---------------- equation editor (chat, reasoning boxes, anywhere you type) ---------------- */
 const EQ_TABS = {
   "Basics": [["\\frac{a}{b}","\\frac{#@}{#?}"],["x^{n}","#@^{#?}"],["x_{i}","#@_{#?}"],["\\sqrt{x}","\\sqrt{#0}"],["\\sqrt[n]{x}","\\sqrt[#?]{#0}"],["\\left(\\,\\right)","\\left(#0\\right)"],["|x|","\\left|#0\\right|"],["\\cdot","\\cdot"],["\\times","\\times"],["\\pm","\\pm"],["=","="],["\\ne","\\ne"],["\\approx","\\approx"],["\\le","\\le"],["\\ge","\\ge"],["\\infty","\\infty"],["^{\\circ}","^{\\circ}"],["\\angle","\\angle"],["e^{x}","e^{#?}"],["\\log","\\log_{10}\\left(#0\\right)"],["\\ln","\\ln\\left(#0\\right)"]],

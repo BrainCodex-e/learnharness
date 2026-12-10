@@ -138,7 +138,7 @@ def test_auto_and_end_session_extraction(cfg):
     a = Agent(cfg, llm)
     run(a, "explain mitochondria")
     for _ in range(50):
-        if a.brain.nodes:
+        if a.brain.nodes and a.session.brain_upto == len(a.session.messages):
             break
         time.sleep(0.05)
     assert len(a.brain.nodes) == 1 and a.session.brain_upto == len(a.session.messages)

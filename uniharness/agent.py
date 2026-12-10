@@ -77,9 +77,28 @@ class Agent:
             dyn.append("Courses: " + ", ".join(f"{c['name']} ({c['slug']}, {c['files']} files)" for c in courses))
         else:
             dyn.append("The learner has no courses set up yet. If they mention one, offer to create it.")
+        if s.channel == "phone":
+            dyn.append("# On their phone (Telegram)\nReply in short plain text (≤120 words), math in Unicode (ω, ², √, ≤), not LaTeX. "
+                       "Cards, panels, demos and figures can't be shown there: don't use ask_* or show_* tools. For anything big, "
+                       "suggest continuing on the computer.")
+        if self.exam_active():
+            left = int((s.exam["ends"] - time.time()) // 60)
+            dyn.append(f"# MOCK EXAM IN PROGRESS ({s.exam['title']}, {left} min left)\nExam rules: if the learner writes, reply in one line "
+                       "without teaching or hints (clarify wording only). Grading happens when they submit (/finish).")
+        from .moodle import upcoming_deadlines
+
+        dl = upcoming_deadlines(self.learner, 14)
+        if dl:
+            dyn.append("Upcoming deadlines (next 14 days): " + "; ".join(
+                f"{d['title']} [{d['course']}] due {datetime.fromtimestamp(d['due']).strftime('%a %d %b %H:%M')}"
+                + (f" (homework {d['homework']})" if d.get("homework") else "") for d in dl[:8])
+                + ". Mention one only if it's relevant or close; never nag.")
         if s.course:
             meta = self.materials.meta(s.course)
             dyn.append(f"\n# Active course: {meta.get('name', s.course)}" + (f" — lecturer: {meta['lecturer']}" if meta.get("lecturer") else ""))
+            if s.course == self.GENERAL:
+                dyn.append("This session is filed under General (no course picked). If the topic clearly belongs to one of their "
+                           "courses, call set_course: the session's progress moves with it.")
             conv = self.materials.conventions(s.course).strip()
             if conv:
                 dyn.append("## Lecturer's conventions (these override textbook defaults)\n" + conv)
@@ -189,14 +208,14 @@ class Agent:
             slug = self.materials.resolve(rest)
             if not slug:
                 slug = self.materials.create(rest)
-                s.course = slug
+                self.switch_course(slug)
                 return None, say(
                     f"Created **{rest}** and made it active.\n\nDrop lecture PDFs, homework and photos into "
                     f"`data/courses/{slug}/materials/` (or use the upload button), and jot your lecturer's notation in "
                     f"`conventions.md`."
                 )
-            s.course = slug
-            return None, say(f"Switched to **{self.materials.meta(slug).get('name', slug)}**.")
+            moved = self.switch_course(slug)
+            return None, say(f"Switched to **{self.materials.meta(slug).get('name', slug)}**." + (f" Moved this session's progress there from General ({moved} concepts)." if moved else ""))
         if cmd == "normal":
             s.skill = None
             s.phase = None
@@ -208,6 +227,14 @@ class Agent:
         if cmd == "break":
             s.focus_started_at = time.time()
             return None, say("Timer reset. Enjoy the break. Water, stretch, look at something far away. Type anything when you're back.")
+        if cmd in ("finish", "submit"):
+            if not self.exam_active():
+                return None, say("No mock exam is running. `/mock` starts one.")
+            from .tools.study_tools import exam_report_message
+
+            s.exam["finished"] = True
+            s.exam["submitted"] = time.time()
+            return exam_report_message(s), []
         if cmd in ("done", "end", "bye"):
             return "I'm done for now. Please wrap up: save where we stopped (end_session) and tell me in two lines what we did and what's next.", []
         sk = find_by_command(skills, cmd)
@@ -216,7 +243,13 @@ class Agent:
             if sk.probe:
                 s.phase, s.assessment = "probe", None
             if s.title == "New session":
-                s.title = f"{sk.name.replace('-', ' ').capitalize()}" + (f": {rest[:50]}" if rest else "")
+                label = rest
+                if rest.startswith(("lemida-", "hw-")):  # a deadline / homework id: title it by its name
+                    for c in self.learner.data.get("courses", {}).values():
+                        for d in list(c.get("deadlines", [])) + list(c.get("homework", {}).values()):
+                            if d.get("id") == rest:
+                                label = d.get("title", rest)
+                s.title = f"{sk.name.replace('-', ' ').capitalize()}" + (f": {label[:50]}" if label else "")
             msg = f"[Switched to {sk.name} mode]" + (f" {rest}" if rest else " Start this mode: ask me what I want if it isn't clear.")
             return msg, [self._state_event()]
         return None, say(f"Unknown command `/{cmd}`. Type `/help`.")
@@ -259,6 +292,79 @@ class Agent:
 
         threading.Thread(target=work, daemon=True).start()
 
+    def exam_active(self) -> bool:
+        e = self.session.exam
+        return bool(e) and not e.get("finished")
+
+    GENERAL = "general"
+
+    def ensure_general(self) -> str:
+        if not self.materials.exists(self.GENERAL):
+            self.materials.create("General")
+        return self.GENERAL
+
+    def switch_course(self, slug: str) -> int:
+        """Change this session's course; progress made under General moves along."""
+        s = self.session
+        old, s.course = s.course, slug
+        moved = 0
+        if old == self.GENERAL and slug != self.GENERAL:
+            moved = self.learner.move_session(s.id, old, slug)
+            self.brain.retag_session(s.id, old, slug)
+        return moved
+
+    WRAP_SCHEMA = {"type": "object", "properties": {"title": {"type": "string", "description": "4-8 word title of what was studied"},
+                   "summary": {"type": "string", "description": "two sentences: what was covered and how it went"},
+                   "next_steps": {"type": "string", "description": "one sentence: where to pick up next time"}},
+                   "required": ["summary"]}
+
+    def wrap_up(self) -> dict | None:
+        """Quiet /done: pull the session's remaining teaching into memory and save a summary. Safe to repeat."""
+        s = self.session
+        if s.wrapped_upto >= len(s.messages) or not any(m["role"] == "user" for m in s.messages):
+            return None
+        out: dict = {}
+        upto = len(s.messages)  # snapshot: the learner may keep chatting while this runs
+        meta = self.materials.meta(s.course) if s.course else {}
+        try:
+            r = extract_session(self.brain_llm, self.brain, s, min_chars=200, subject_hint=meta.get("name", "")) if hasattr(self.brain_llm, "structured") else None
+            if r:
+                out["brain"] = len(r.get("created", []))
+        except Exception:
+            traceback.print_exc()
+        text = self._transcript_text(s.messages[s.wrapped_upto:upto])
+        if len(text) > 300 and hasattr(self.brain_llm, "structured"):
+            try:
+                w = self.brain_llm.structured("Summarise a tutoring session for the learner's own records, briefly and concretely.",
+                                              text[-24000:], self.WRAP_SCHEMA)
+                out.update(w)
+                if s.course:
+                    c = self.learner.course(s.course)
+                    entry = {"date": datetime.now().strftime("%Y-%m-%d"), "session": s.id, "summary": w.get("summary", ""),
+                             "next_steps": w.get("next_steps", "")}
+                    c["sessions"] = ([x for x in c["sessions"] if x.get("session") != s.id] + [entry])[-20:]
+                    self.learner.save()
+                if s.title in ("New session", "") and w.get("title"):
+                    s.title = w["title"][:80]
+            except Exception:
+                traceback.print_exc()
+        s.wrapped_upto = max(s.wrapped_upto, upto)
+        s.save(self.cfg.sessions_dir)
+        return out
+
+    @staticmethod
+    def _transcript_text(msgs: list) -> str:
+        parts = []
+        for m in msgs:
+            c = m["content"]
+            if isinstance(c, str):
+                parts.append(f"{m['role']}: {c}")
+                continue
+            for b in c:
+                if b.get("type") == "text" and not b.get("text", "").startswith("[tutor-only]"):
+                    parts.append(f"{m['role']}: {b['text']}")
+        return "\n".join(parts)
+
     def _last_user_text(self) -> str:
         for m in reversed(self.session.messages):
             if m["role"] == "user" and isinstance(m["content"], list):
@@ -282,9 +388,17 @@ class Agent:
                 return
             from .tools.interaction_tools import run_code
 
+            if self.exam_active() and time.time() > s.exam["ends"] + 90:
+                yield {"type": "error", "message": "Time's up: this answer came after the exam ended."}
+                return
             blocks, verdict = answer_message(q, answer, runner=lambda code, tests: run_code(code, tests, self.cfg, s.id))
             q["answer"] = {k: v for k, v in answer.items() if k != "qid"}
             q["verdict"] = verdict
+            if self.exam_active():  # exam rules: collect silently, no feedback, no tutor turn
+                q["answered_at"] = time.time()
+                yield {"type": "answered", "qid": q["id"], "verdict": None, "feedback": None, "exam": True}
+                yield {"type": "state", "state": self._state_event()["state"]}
+                return
             s.messages.append({"role": "user", "content": [*attachments, *blocks]})
             yield {"type": "answered", "qid": q["id"], "verdict": verdict, "feedback": q.get("feedback")}
             yield {"type": "state", "state": self._state_event()["state"]}
@@ -298,6 +412,8 @@ class Agent:
         if not text and not attachments:
             return
 
+        if not s.course:  # nothing is lost: course-less study is filed under General until it's moved
+            s.course = self.ensure_general()
         content: list[dict] = [*attachments]
         if text:
             content.append({"type": "text", "text": text})
@@ -410,6 +526,18 @@ class Agent:
         ][-40:]
         st["brain"] = self.brain.stats()
         st["side"] = self.session.side[-20:]
+        e = self.session.exam
+        st["exam"] = {k: e.get(k) for k in ("title", "minutes", "started", "ends", "finished")} if e else None
+        from .moodle import upcoming_deadlines
+
+        hws = []
+        for slug, c in self.learner.data.get("courses", {}).items():
+            for hw in c.get("homework", {}).values():
+                done = sum(p["status"] in ("done", "verified") for p in hw["problems"])
+                if done < len(hw["problems"]):
+                    hws.append({"id": hw["id"], "course": slug, "title": hw["title"], "due": hw.get("due"), "done": done, "total": len(hw["problems"])})
+        st["homework"] = sorted(hws, key=lambda h: h.get("due") or 9e12)[:8]
+        st["deadlines"] = [{k: d.get(k) for k in ("id", "title", "due", "course", "kind", "homework", "url")} for d in upcoming_deadlines(self.learner, 21)][:10]
         from .flashcards import Flashcards
 
         st["flashcards"] = Flashcards.shared(self.cfg.data_dir / "flashcards.json").stats()
@@ -459,6 +587,8 @@ class Agent:
         out = dict(q)
         if full.get("answer") is not None:
             out["answer"] = full["answer"]
+            if self.exam_active():
+                return out  # no verdicts or feedback until the exam is submitted
             out["verdict"] = full.get("verdict")
             if full.get("feedback") is not None:
                 out["feedback"] = full["feedback"]

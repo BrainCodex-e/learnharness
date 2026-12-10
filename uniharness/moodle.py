@@ -1,0 +1,349 @@
+"""Lemida (Bar-Ilan's Moodle) and any other Moodle site, through Moodle's official web-service API.
+
+This is the same API the Moodle phone app uses. One token (kept in data/lemida.json on your machine) lets
+UniHarness:
+- list your courses and map each one to a UniHarness course,
+- download new or changed course files (lecture PDFs, homework, past exams) into that course's
+  materials/lemida/ folder, then add them to memory,
+- collect assignment and quiz deadlines (the homework agent and the deadline list use them).
+
+Getting a token:
+- username + password: exchanged once at <site>/login/token.php (service moodle_mobile_app). The password goes
+  straight to the Moodle site and is never stored.
+- a token pasted from Moodle's Preferences → Security keys page,
+- or the moodlemobile://token=… link that the site's single sign-on returns (see the in-app help).
+"""
+
+from __future__ import annotations
+
+import base64
+import html
+import re
+import threading
+import time
+from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlparse
+
+import httpx
+
+from .store import read_json, slugify, write_json
+
+DEFAULT_SITE = "https://lemida.biu.ac.il"
+SERVICE = "moodle_mobile_app"
+KEEP_EXT = {".pdf", ".txt", ".md", ".py", ".m", ".ipynb", ".csv", ".tex", ".png", ".jpg", ".jpeg", ".docx", ".pptx", ".xlsx", ".zip", ".c", ".h", ".cpp", ".mat"}
+MAX_FILE = 60 * 1024 * 1024
+
+
+class MoodleError(RuntimeError):
+    pass
+
+
+def _flat(params: dict, prefix: str = "") -> list[tuple[str, str]]:
+    """Moodle's REST format: arrays as key[0]=…, dicts as key[name]=…"""
+    out = []
+    for k, v in params.items():
+        key = f"{prefix}[{k}]" if prefix else str(k)
+        if isinstance(v, dict):
+            out += _flat(v, key)
+        elif isinstance(v, (list, tuple)):
+            for i, x in enumerate(v):
+                out += _flat({str(i): x}, key) if isinstance(x, (dict, list)) else [(f"{key}[{i}]", str(x))]
+        elif isinstance(v, bool):
+            out.append((key, "1" if v else "0"))
+        elif v is not None:
+            out.append((key, str(v)))
+    return out
+
+
+def normalise_site(url: str) -> str:
+    url = (url or DEFAULT_SITE).strip().rstrip("/")
+    if not url.startswith(("http://", "https://")):
+        url = "https://" + url
+    return re.sub(r"/(login|my|course)(/.*)?$", "", url)
+
+
+def token_from_password(site: str, username: str, password: str, client: httpx.Client | None = None) -> str:
+    c = client or httpx.Client(timeout=30, follow_redirects=True)
+    r = c.post(f"{normalise_site(site)}/login/token.php", data={"username": username, "password": password, "service": SERVICE})
+    try:
+        d = r.json()
+    except ValueError:
+        raise MoodleError("The site didn't answer like a Moodle server. Check the address.")
+    if d.get("token"):
+        return d["token"]
+    err = d.get("error") or d.get("errorcode") or "login failed"
+    if d.get("errorcode") in ("enablewsdescription", "servicenotavailable"):
+        err = ("This Moodle site has the mobile web services turned off for students, so UniHarness can't connect "
+               "directly. Use the Moodle app's token, or download files manually.")
+    raise MoodleError(err)
+
+
+def token_from_sso_link(link: str) -> str:
+    """moodlemobile://token=BASE64(signature:::token[:::privatetoken]) -> token."""
+    m = re.search(r"token=([A-Za-z0-9+/=_-]+)", link.strip())
+    if not m:
+        raise MoodleError("That doesn't look like a moodlemobile://token=… link.")
+    raw = m.group(1)
+    try:
+        dec = base64.b64decode(raw + "=" * (-len(raw) % 4)).decode()
+    except Exception:
+        raise MoodleError("Couldn't decode the token in that link.")
+    parts = dec.split(":::")
+    if len(parts) < 2 or not parts[1]:
+        raise MoodleError("Couldn't find a token in that link.")
+    return parts[1]
+
+
+class Moodle:
+    def __init__(self, site: str, token: str, client: httpx.Client | None = None):
+        self.site, self.token = normalise_site(site), token
+        self.c = client or httpx.Client(timeout=60, follow_redirects=True)
+        self._info: dict | None = None
+
+    def call(self, fn: str, **params):
+        body = urlencode([("wstoken", self.token), ("wsfunction", fn), ("moodlewsrestformat", "json"), *_flat(params)])
+        r = self.c.post(f"{self.site}/webservice/rest/server.php", content=body,
+                        headers={"Content-Type": "application/x-www-form-urlencoded"})
+        try:
+            d = r.json()
+        except ValueError:
+            raise MoodleError(f"{fn}: the site returned something that isn't JSON (HTTP {r.status_code})")
+        if isinstance(d, dict) and d.get("exception"):
+            code = d.get("errorcode", "")
+            if code in ("invalidtoken", "accessexception"):
+                raise MoodleError("The Lemida token is no longer valid: reconnect.")
+            raise MoodleError(f"{fn}: {d.get('message', code)}")
+        return d
+
+    def info(self) -> dict:
+        if self._info is None:
+            self._info = self.call("core_webservice_get_site_info")
+        return self._info
+
+    def courses(self) -> list[dict]:
+        uid = self.info()["userid"]
+        out = self.call("core_enrol_get_users_courses", userid=uid)
+        return [{"id": c["id"], "name": html.unescape(c.get("fullname", "")), "short": html.unescape(c.get("shortname", "")),
+                 "end": c.get("enddate") or 0, "hidden": bool(c.get("hidden"))} for c in out]
+
+    def files(self, course_id: int) -> list[dict]:
+        out = []
+        for sec in self.call("core_course_get_contents", courseid=course_id):
+            sname = html.unescape(sec.get("name") or f"Section {sec.get('section', '')}")
+            for mod in sec.get("modules", []):
+                for f in mod.get("contents", []) or []:
+                    if f.get("type") != "file" or not f.get("fileurl"):
+                        continue
+                    out.append({"url": f["fileurl"], "name": f.get("filename", "file"), "section": sname,
+                                "module": html.unescape(mod.get("name", "")), "modified": f.get("timemodified") or 0,
+                                "size": f.get("filesize") or 0, "path": (f.get("filepath") or "/").strip("/")})
+        return out
+
+    def assignments(self, course_ids: list[int]) -> list[dict]:
+        if not course_ids:
+            return []
+        d = self.call("mod_assign_get_assignments", courseids=course_ids)
+        out = []
+        for c in d.get("courses", []):
+            for a in c.get("assignments", []):
+                out.append({"id": a["id"], "cmid": a.get("cmid"), "course": c["id"], "name": html.unescape(a.get("name", "")),
+                            "due": a.get("duedate") or 0, "intro": strip_html(a.get("intro", "")),
+                            "files": [{"url": f["fileurl"], "name": f.get("filename", "file"), "modified": f.get("timemodified") or 0,
+                                       "size": f.get("filesize") or 0} for f in a.get("introattachments", []) or [] if f.get("fileurl")]})
+        return out
+
+    def upcoming(self, days: int = 60) -> list[dict]:
+        now = int(time.time())
+        try:
+            d = self.call("core_calendar_get_action_events_by_timesort", timesortfrom=now - 86400, timesortto=now + days * 86400, limitnum=50)
+        except MoodleError:
+            return []
+        return [{"name": html.unescape(e.get("name", "")), "due": e.get("timesort") or e.get("timestart") or 0,
+                 "course": (e.get("course") or {}).get("id"), "module": e.get("modulename", ""), "url": e.get("url", "")}
+                for e in d.get("events", [])]
+
+    def download(self, url: str) -> bytes:
+        u = url.replace("/pluginfile.php", "/webservice/pluginfile.php") if "/webservice/pluginfile.php" not in url else url
+        sep = "&" if "?" in u else "?"
+        with self.c.stream("GET", f"{u}{sep}token={self.token}") as r:
+            if r.status_code != 200:
+                raise MoodleError(f"download failed (HTTP {r.status_code})")
+            buf = bytearray()
+            for chunk in r.iter_bytes():
+                buf += chunk
+                if len(buf) > MAX_FILE:
+                    raise MoodleError("file too large")
+        if buf[:1] == b"{" and b'"error' in bytes(buf[:200]):
+            raise MoodleError("the site refused the download")
+        return bytes(buf)
+
+
+def strip_html(s: str) -> str:
+    s = re.sub(r"<(br|/p|/li|/div)[^>]*>", "\n", s or "", flags=re.I)
+    s = re.sub(r"<[^>]+>", "", s)
+    return re.sub(r"\n{3,}", "\n\n", html.unescape(s)).strip()
+
+
+def _safe_name(name: str) -> str:
+    name = re.sub(r"[^\w.\- ()֐-׿]+", "_", name).strip(" ._") or "file"
+    return name[:120]
+
+
+# ============================================================================ local state & sync
+class Lemida:
+    """Connection state in data/lemida.json, plus the sync from Moodle into UniHarness courses."""
+
+    _lock = threading.Lock()
+
+    def __init__(self, cfg, client: httpx.Client | None = None):
+        self.cfg = cfg
+        self.path = Path(cfg.data_dir) / "lemida.json"
+        self.client = client
+        self.state = read_json(self.path, {})
+
+    def save(self):
+        write_json(self.path, self.state)
+
+    @property
+    def connected(self) -> bool:
+        return bool(self.state.get("token"))
+
+    def api(self) -> Moodle:
+        if not self.connected:
+            raise MoodleError("Not connected to Lemida yet.")
+        return Moodle(self.state["site"], self.state["token"], self.client)
+
+    def connect(self, site: str, token: str) -> dict:
+        m = Moodle(site, token, self.client)
+        info = m.info()
+        self.state = {"site": m.site, "token": token, "user": info.get("fullname", ""), "sitename": html.unescape(info.get("sitename", "")),
+                      "userid": info.get("userid"), "mapping": self.state.get("mapping", {}), "files": self.state.get("files", {}),
+                      "connected_at": time.time()}
+        self.save()
+        return self.status()
+
+    def disconnect(self):
+        keep = {k: self.state[k] for k in ("mapping", "files") if k in self.state}
+        self.state = keep
+        self.save()
+
+    def status(self) -> dict:
+        s = self.state
+        return {"connected": self.connected, "site": s.get("site", DEFAULT_SITE), "user": s.get("user", ""), "sitename": s.get("sitename", ""),
+                "mapping": s.get("mapping", {}), "last_sync": s.get("last_sync"), "last_result": s.get("last_result")}
+
+    def set_mapping(self, mapping: dict) -> None:
+        """{moodle_course_id: uniharness_slug or "" (don't sync)}"""
+        self.state["mapping"] = {str(k): v for k, v in mapping.items() if v}
+        self.save()
+
+    def sync(self, materials, learner, progress=None) -> dict:
+        """Pull files and deadlines for every mapped course. Returns {courses: {slug: [new files]}, deadlines, errors}."""
+        with self._lock:
+            m = self.api()
+            mapping = self.state.get("mapping", {})
+            seen = self.state.setdefault("files", {})
+            result = {"files": {}, "deadlines": 0, "errors": []}
+            ids = [int(k) for k in mapping]
+            names = {c["id"]: c["name"] for c in m.courses()}
+            for n, cid in enumerate(ids):
+                slug = mapping[str(cid)]
+                if not materials.exists(slug):
+                    slug = materials.create(names.get(cid, slug))
+                    mapping[str(cid)] = slug
+                if progress:
+                    progress(n, len(ids), names.get(cid, slug))
+                try:
+                    items = m.files(cid)
+                except MoodleError as e:
+                    result["errors"].append(f"{names.get(cid, cid)}: {e}")
+                    continue
+                for f in items:
+                    rel = self._fetch(m, f, slug, ["materials", "lemida", _safe_name(f["section"])], materials, seen, result)
+                    if rel:
+                        result["files"].setdefault(slug, []).append(rel)
+            # deadlines: assignments (with their attachments) and calendar events
+            try:
+                assigns = m.assignments(ids)
+            except MoodleError as e:
+                assigns = []
+                result["errors"].append(str(e))
+            by_course: dict[str, list] = {}
+            for a in assigns:
+                slug = mapping.get(str(a["course"]))
+                if not slug:
+                    continue
+                files = []
+                for f in a["files"]:
+                    rel = self._fetch(m, {**f, "section": "assignments"}, slug, ["materials", "lemida", "assignments", _safe_name(a["name"])],
+                                      materials, seen, result)
+                    if rel:
+                        result["files"].setdefault(slug, []).append(rel)
+                    files.append(rel or seen.get(f["url"], {}).get("path"))
+                by_course.setdefault(slug, []).append({"id": f"lemida-assign-{a['id']}", "kind": "assignment", "title": a["name"],
+                                                       "due": a["due"], "text": a["intro"][:4000], "files": [x for x in files if x],
+                                                       "url": f"{m.site}/mod/assign/view.php?id={a['cmid']}" if a.get("cmid") else ""})
+            for e in m.upcoming():
+                slug = mapping.get(str(e["course"]))
+                if slug and e["module"] != "assign":
+                    by_course.setdefault(slug, []).append({"id": f"lemida-event-{slugify(e['name'])}-{e['due']}", "kind": e["module"] or "event",
+                                                           "title": e["name"], "due": e["due"], "text": "", "files": [], "url": e["url"]})
+            for slug, items in by_course.items():
+                c = learner.course(slug)
+                old = {d["id"]: d for d in c.get("deadlines", [])}
+                for it in items:
+                    keep = old.get(it["id"], {})
+                    old[it["id"]] = {**it, "status": keep.get("status", "open"), "homework": keep.get("homework")}
+                    result["deadlines"] += 1
+                c["deadlines"] = sorted(old.values(), key=lambda d: d.get("due") or 0)
+            learner.save()
+            self.state["mapping"] = mapping
+            self.state["last_sync"] = time.time()
+            self.state["last_result"] = {"files": sum(len(v) for v in result["files"].values()), "deadlines": result["deadlines"],
+                                         "errors": result["errors"][:5]}
+            self.save()
+            return result
+
+    def _fetch(self, m: Moodle, f: dict, slug: str, sub: list[str], materials, seen: dict, result: dict) -> str | None:
+        """Download a file if it's new or changed; returns its course-relative path if downloaded."""
+        name = _safe_name(f["name"])
+        if Path(name).suffix.lower() not in KEEP_EXT or (f.get("size") or 0) > MAX_FILE:
+            return None
+        prev = seen.get(f["url"])
+        if prev and prev.get("modified") == f.get("modified") and (materials.root / slug / prev["path"]).exists():
+            return None
+        dest_dir = materials.root / slug / Path(*sub)
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            data = m.download(f["url"])
+        except MoodleError as e:
+            result["errors"].append(f"{f['name']}: {e}")
+            return None
+        (dest_dir / name).write_bytes(data)
+        rel = str((dest_dir / name).relative_to(materials.root / slug))
+        seen[f["url"]] = {"path": rel, "modified": f.get("modified"), "course": slug}
+        return rel
+
+
+def upcoming_deadlines(learner, days: int = 21, course: str | None = None) -> list[dict]:
+    """Open deadlines (from Lemida and from homework you added) in the next `days`, soonest first."""
+    now = time.time()
+    out = []
+    for slug, c in learner.data.get("courses", {}).items():
+        if course and slug != course:
+            continue
+        for d in c.get("deadlines", []):
+            due = d.get("due") or 0
+            if d.get("status") == "done" or not due or due < now - 86400 or due > now + days * 86400:
+                continue
+            out.append({**d, "course": slug})
+    return sorted(out, key=lambda d: d["due"])
+
+
+def sso_launch_url(site: str) -> str:
+    return f"{normalise_site(site)}/admin/tool/mobile/launch.php?" + urlencode(
+        {"service": SERVICE, "passport": str(int(time.time())), "urlscheme": "moodlemobile"})
+
+
+def parse_query(url: str) -> dict:
+    return dict(parse_qsl(urlparse(url).query))

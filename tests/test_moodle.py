@@ -1,0 +1,95 @@
+import time
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from fake_moodle import make_fake_moodle, sso_link
+from uniharness.config import Config
+from uniharness.moodle import Lemida, MoodleError, token_from_password, token_from_sso_link, upcoming_deadlines
+from uniharness.tools.learner import LearnerModel
+from uniharness.tools.materials import Materials
+
+
+@pytest.fixture
+def cfg(tmp_path, monkeypatch):
+    monkeypatch.setenv("UNIHARNESS_DATA", str(tmp_path / "data"))
+    c = Config()
+    c.ensure_dirs()
+    return c
+
+
+@pytest.fixture
+def fake():
+    state = {"modified": 100}
+    return TestClient(make_fake_moodle(state), base_url="https://lemida.test"), state
+
+
+def test_tokens(fake):
+    client, _ = fake
+    assert token_from_password("lemida.test", "erez", "pw", client) == "TOKEN123"
+    with pytest.raises(MoodleError, match="Invalid login"):
+        token_from_password("https://lemida.test/login/index.php", "erez", "nope", client)
+    assert token_from_sso_link(sso_link()) == "TOKEN123"
+    with pytest.raises(MoodleError):
+        token_from_sso_link("https://example.com")
+
+
+def test_connect_sync_files_and_deadlines(cfg, fake):
+    client, state = fake
+    L = Lemida(cfg, client)
+    st = L.connect("https://lemida.test", "TOKEN123")
+    assert st["user"] == "Erez Student" and st["sitename"] == "Lemida & co"
+    mats, learner = Materials(cfg.courses_dir), LearnerModel.shared(cfg.learner_path)
+    mats.create("Signals")
+    L.set_mapping({"101": "signals"})
+    res = L.sync(mats, learner)
+    files = res["files"]["signals"]
+    assert "materials/lemida/Week 1/lecture1.pdf" in files and "materials/lemida/Week 1/hw1.pdf" in files
+    assert any(f.endswith("assignments/HW 2_ Convolution/hw2.pdf") for f in files)
+    assert not any(f.endswith(".mp4") for f in files)  # recordings skipped
+    assert (mats.root / "signals" / "materials/lemida/Week 1/lecture1.pdf").read_bytes().startswith(b"%PDF")
+    dl = upcoming_deadlines(learner)
+    assert [d["title"] for d in dl] == ["HW 2: Convolution", "Quiz 1 closes"]
+    assert dl[0]["text"] == "Solve problems 1-4." and dl[0]["files"]
+    # second sync: nothing new; a changed file comes down again
+    assert L.sync(mats, learner)["files"] == {}
+    state["modified"] = 200
+    assert L.sync(mats, learner)["files"] == {"signals": ["materials/lemida/Week 1/lecture1.pdf"]}
+    assert len(learner.course("signals")["deadlines"]) == 2  # no duplicates
+
+
+def test_bad_token(cfg, fake):
+    client, _ = fake
+    with pytest.raises(MoodleError, match="no longer valid"):
+        Lemida(cfg, client).connect("https://lemida.test", "WRONG")
+
+
+def test_server_flow(cfg, fake, tmp_path):
+    from uniharness.llm import FakeLLM
+    from uniharness.server import create_app
+
+    client, _ = fake
+    payload = {"propositions": [{"key": "p1", "statement": "A Fourier series represents a periodic signal as a sum of harmonics.", "kind": "fact", "concepts": ["fourier series"]}], "chains": []}
+    llm = FakeLLM([], structured_script=[payload] * 5)
+    app = create_app(cfg, lambda: llm)
+    app.state.lemida_client["c"] = client
+    c = TestClient(app)
+    assert c.post("/api/lemida/connect", json={"site": "https://lemida.test", "username": "erez", "password": "nope"}).status_code == 400
+    r = c.post("/api/lemida/connect", json={"site": "https://lemida.test", "username": "erez", "password": "pw"})
+    assert r.status_code == 200 and r.json()["connected"]
+    import json as _j
+
+    saved = _j.loads((cfg.data_dir / "lemida.json").read_text())
+    assert "pw" not in _j.dumps(saved)  # the password is never stored
+    cs = c.get("/api/lemida/courses").json()["courses"]
+    assert [x["name"] for x in cs] == ["Signals and Systems", "Electronics 1"]
+    c.put("/api/lemida/mapping", json={"mapping": {"101": "new:Signals and Systems", "102": ""}})
+    jid = c.post("/api/lemida/sync").json()["job"]
+    for _ in range(100):
+        j = next(x for x in c.get("/api/brain/jobs").json() if x["id"] == jid)
+        if j["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert j["status"] == "done" and "3 new file" in j["message"]
+    assert c.get("/api/deadlines").json()[0]["title"] == "HW 2: Convolution"
