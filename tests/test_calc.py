@@ -53,3 +53,12 @@ def test_inverse_and_hyperbolic_trig():
     assert "same units" in v("atan2(1 V, 2 A)")
     assert v("asinh(1)") == "0.881374"  # not asin·h (Planck)
     assert v("log10(1000)") == "3"
+
+
+def test_degree_mode():
+    from uniharness.calc import evaluate
+    v = lambda e, a="deg": (lambda r: r.get("value", r.get("error")))(evaluate(e, {}, a))
+    assert v("sin(30)") == "0.5" and v("tan(45)") == "1" and v("asin(0.5)") == "30" and v("atan2(1, -1)") == "135"
+    assert v("sin(asin(0.5))") == "0.5" and v("sin(pi/6 rad)") == "0.5" and v("sin(30 deg)") == "0.5"
+    assert v("asin(0.5) in rad") == "0.523599 rad" and v("sinh(1)") == "1.1752"
+    assert v("sin(30)", "rad") == "-0.988032"

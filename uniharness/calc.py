@@ -108,7 +108,38 @@ def _fmt_plain(x: float) -> str:
     return f"{x:.6g}"
 
 
-def evaluate(expr: str, variables: dict | None = None) -> dict:
+FWD_TRIG = ("sin", "cos", "tan", "cot", "sec", "csc")
+INV_TRIG = ("arcsin", "arccos", "arctan", "arccot", "asin", "acos", "atan2", "atan", "acot")
+_TRIG = re.compile(r"(?<![A-Za-z_])(" + "|".join(INV_TRIG + FWD_TRIG) + r")\s*\(")
+
+
+def degree_mode(text: str, inverse: bool = True) -> str:
+    """Calculator DEG mode: sin(30) means 30°, and asin/acos/atan/atan2 answer in degrees.
+    An argument that already says deg/rad/° is left alone."""
+    out, i = [], 0
+    while True:
+        m = _TRIG.search(text, i)
+        if not m:
+            out.append(text[i:])
+            return "".join(out)
+        out.append(text[i:m.start()])
+        depth, j = 1, m.end()
+        while j < len(text) and depth:
+            depth += {"(": 1, ")": -1}.get(text[j], 0)
+            j += 1
+        if depth:  # unbalanced: leave the rest as typed, the parser will explain
+            out.append(text[m.start():])
+            return "".join(out)
+        name, arg = m.group(1), degree_mode(text[m.end():j - 1], inverse)
+        if name in FWD_TRIG:
+            explicit = re.search(r"\b(deg|rad)\b|°", arg)
+            out.append(f"{name}({arg})" if explicit else f"{name}(({arg})*pi/180)")
+        else:
+            out.append(f"({name}({arg})*180/pi)" if inverse else f"{name}({arg})")
+        i = j
+
+
+def evaluate(expr: str, variables: dict | None = None, angle: str = "rad") -> dict:
     """variables: {name: {"v": re or [re, im], "d": dims}} as returned in a previous result's "store"."""
     variables = {_canon_name(k): v for k, v in (variables or {}).items()}
     expr = expr.strip()
@@ -119,6 +150,8 @@ def evaluate(expr: str, variables: dict | None = None) -> dict:
     if m and "=" not in m.group(2):
         assign, expr = _canon_name(m.group(1)), m.group(2)
     body, target = _split_target(expr)
+    if angle == "deg":  # with an explicit "in deg/rad" the user already chose the unit of an inverse-trig answer
+        body = degree_mode(body, inverse=target is None)
     env: dict[str, Q] = {}
     for k, (v, u, _) in CONSTANTS.items():
         env[k] = _q_from(v, u)

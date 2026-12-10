@@ -65,7 +65,8 @@ def create_app(cfg: Config, make_llm, make_brain=None, managed: bool = False) ->
         from .calc import evaluate
 
         body = await request.json()
-        return await asyncio.to_thread(evaluate, str(body.get("expr", ""))[:500], body.get("vars") or {})
+        return await asyncio.to_thread(evaluate, str(body.get("expr", ""))[:500], body.get("vars") or {},
+                                       "deg" if body.get("angle") == "deg" else "rad")
 
     @app.post("/api/calc/parts")
     async def calc_parts(request: Request):

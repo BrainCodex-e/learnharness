@@ -237,6 +237,11 @@ math-field.mfield:focus-within{border-color:var(--accent);outline:none}
 .democard iframe{width:100%;border:0;background:#fff;display:block;resize:vertical}
 .micbtn.on{color:var(--bad);animation:brainpulse 1.2s infinite}
 
+.angsw{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.angsw button{border:0;background:transparent;color:var(--muted);font:600 11.5px ui-monospace,monospace;padding:4px 8px;cursor:pointer}
+.angsw button.on{background:var(--accent);color:#fff}
+.chi .ang{font:600 10px ui-monospace,monospace;color:var(--muted);border:1px solid var(--line);border-radius:5px;padding:0 4px;margin-left:6px}
+
 /* ---------- right-to-left (Hebrew) ---------- */
 [dir=auto],[dir=rtl]{text-align:start;unicode-bidi:plaintext}
 .katex,.katex-display,code,pre,kbd,math-field,.mfield,.ctcode,.qrun,.fblank,#calcIn,.chi .cr,.chi .cs{direction:ltr;unicode-bidi:isolate}
@@ -559,7 +564,7 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-
 <div id="examBar" hidden><span id="examTitle">📝 Mock exam</span><b id="examLeft">--:--</b><span class="muted" id="examInfo"></span><button class="btn primary" id="examSubmit">Submit exam</button></div>
 
 <div id="calcPanel">
-  <div class="ch"><span class="ctabs"><button data-ct="calc" class="sel">🧮 Calculator</button><button data-ct="parts">🎨 Parts</button></span><button class="iconbtn" id="calcClose">✕</button></div>
+  <div class="ch"><span class="ctabs"><button data-ct="calc" class="sel">🧮 Calculator</button><button data-ct="parts">🎨 Parts</button></span><span style="display:flex;gap:6px;align-items:center"><span class="angsw" id="angSw" title="Angle unit for sin/cos/tan and their inverses (Ctrl+D)"><button data-ang="rad">RAD</button><button data-ang="deg">DEG</button></span><button class="iconbtn" id="calcClose">✕</button></span></div>
   <div class="cbody" id="calcBody">
     <div id="calcHist"></div>
     <div id="calcVars"></div>
@@ -1670,7 +1675,13 @@ $("#glossAdd").onclick = async () => {
 $("#glossEn").addEventListener("keydown", e => { if (e.key === "Enter") $("#glossAdd").click(); });
 
 /* ---------------- 🧮 engineering calculator ---------------- */
-const CALC = { hist: [], vars: {}, idx: -1 };
+const CALC = { hist: [], vars: {}, idx: -1, angle: "rad" };
+try { CALC.angle = localStorage.getItem("uh_calc_angle") === "deg" ? "deg" : "rad"; } catch (e) {}
+function setAngle(a, live = true){
+  CALC.angle = a; try { localStorage.setItem("uh_calc_angle", a); } catch (e) {}
+  document.querySelectorAll("#angSw button").forEach(b => b.classList.toggle("on", b.dataset.ang === a));
+  if (live) calcLive();
+}
 try { CALC.hist = JSON.parse(localStorage.getItem("uh_calc_hist") || "[]"); CALC.vars = JSON.parse(localStorage.getItem("uh_calc_vars") || "{}"); } catch (e) {}
 const calcSave = () => { try { localStorage.setItem("uh_calc_hist", JSON.stringify(CALC.hist.slice(-60))); localStorage.setItem("uh_calc_vars", JSON.stringify(CALC.vars)); } catch (e) {} };
 const KEYS = [["(", "("], [")", ")"], ["^", "^"], ["√", "sqrt("], ["π", "pi"], ["j", "j"], ["‖", " || "], ["→", " in "],
@@ -1680,10 +1691,10 @@ const KEYS = [["(", "("], [")", ")"], ["^", "^"], ["√", "sqrt("], ["π", "pi"]
   ["k", "k", 1], ["M", "M", 1], ["m", "m", 1], ["u", "u", 1], ["n", "n", 1], ["p", "p", 1], ["W", " W", 1], ["s", " s", 1]];
 function calcRender(){
   $("#calcHist").innerHTML = CALC.hist.length ? CALC.hist.map((h, i) => `<div class="chi ${h.error ? "err" : ""}" data-i="${i}">
-      <div class="ce"><span>${esc(h.expr)}</span><span class="cacts">${h.error ? "" : `<button data-act="chat" title="put into your message">→ chat</button><button data-act="copy">copy</button>`}</span></div>
+      <div class="ce"><span>${esc(h.expr)}${h.angle ? `<span class="ang">${h.angle.toUpperCase()}</span>` : ""}</span><span class="cacts">${h.error ? "" : `<button data-act="chat" title="put into your message">→ chat</button><button data-act="copy">copy</button>`}</span></div>
       <div class="cr">${h.error ? "⚠ " + esc(h.error) : (h.assigned ? `${esc(h.assigned)} = ` : "") + esc(h.value)}</div>
       ${!h.error && (h.si !== h.value || h.polar) ? `<div class="cs">${esc(h.si)}${h.polar && !String(h.value).includes("∠") ? " · " + esc(h.polar) : ""}</div>` : ""}</div>`).join("")
-    : `<div class="muted" style="font-size:12.5px;line-height:1.5">Units work everywhere: <code>10 kΩ * 2 mA</code>, <code>c / 2.4 GHz in cm</code>.<br>SPICE suffixes: <code>4.7k</code>, <code>10n</code>, <code>2.2u</code> (milli needs a unit: <code>5 mA</code>).<br><code>R1 = 4.7k</code> stores; <code>R1 || 10k</code> is parallel; <code>(3+4j) in polar</code>; <code>dB(0.5)</code>.<br>Angles: <code>sin(30 deg)</code>, <code>asin(0.5) in deg</code>, <code>atan2(y, x)</code>.<br>Constants: c, q, k_B, eps0, mu0, h, g, V_T.</div>`;
+    : `<div class="muted" style="font-size:12.5px;line-height:1.5">Units work everywhere: <code>10 kΩ * 2 mA</code>, <code>c / 2.4 GHz in cm</code>.<br>SPICE suffixes: <code>4.7k</code>, <code>10n</code>, <code>2.2u</code> (milli needs a unit: <code>5 mA</code>).<br><code>R1 = 4.7k</code> stores; <code>R1 || 10k</code> is parallel; <code>(3+4j) in polar</code>; <code>dB(0.5)</code>.<br>Angles: RAD/DEG switch at the top (Ctrl+D). Writing <code>sin(30 deg)</code> or <code>asin(0.5) in rad</code> overrides it.<br>Constants: c, q, k_B, eps0, mu0, h, g, V_T.</div>`;
   $("#calcHist").scrollTop = 1e9;
   $("#calcVars").innerHTML = Object.entries(CALC.vars).filter(([k]) => k !== "ans").map(([k, v]) => `<span data-v="${esc(k)}" title="click to insert">${esc(k.replace(/_(\d+)$/, "$1"))}<b>= ${esc(v.show)}</b> <b data-rm="${esc(k)}">✕</b></span>`).join("");
   $("#calcHist").querySelectorAll(".chi").forEach(el => el.onclick = (ev) => {
@@ -1697,6 +1708,9 @@ function calcRender(){
     calcInsert(el.dataset.v.replace(/_(\d+)$/, "$1"));
   });
 }
+document.querySelectorAll("#angSw button").forEach(b => b.onclick = () => setAngle(b.dataset.ang));
+setAngle(CALC.angle, false);
+document.addEventListener("keydown", e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d" && document.activeElement === $("#calcIn")){ e.preventDefault(); setAngle(CALC.angle === "deg" ? "rad" : "deg"); } });
 function calcInsert(t){ const i = $("#calcIn"); i.setRangeText(t, i.selectionStart, i.selectionEnd, "end"); i.focus(); calcLive(); }
 const varsPayload = () => Object.fromEntries(Object.entries(CALC.vars).map(([k, v]) => [k, { v: v.v, d: v.d }]));
 let calcT = null;
@@ -1704,14 +1718,14 @@ function calcLive(){
   clearTimeout(calcT);
   calcT = setTimeout(async () => {
     const e = $("#calcIn").value.trim(); if (!e){ $("#calcLive").innerHTML = ""; return; }
-    const r = await (await fetch("/api/calc", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ expr: e, vars: varsPayload() }) })).json();
+    const r = await (await fetch("/api/calc", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ expr: e, vars: varsPayload(), angle: CALC.angle }) })).json();
     $("#calcLive").innerHTML = r.error ? `<span class="muted">${esc(r.error)}</span>` : `<span>${r.latex ? tex(r.latex) : ""}</span><span class="lr">= ${esc(r.value)}</span>`;
   }, 220);
 }
 async function calcRun(){
   const e = $("#calcIn").value.trim(); if (!e) return;
-  const r = await (await fetch("/api/calc", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ expr: e, vars: varsPayload() }) })).json();
-  CALC.hist.push({ expr: e, ...r });
+  const r = await (await fetch("/api/calc", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ expr: e, vars: varsPayload(), angle: CALC.angle }) })).json();
+  CALC.hist.push({ expr: e, ...r, ...(/(sin|cos|tan|cot|sec|csc|atan2)\s*\(/.test(e) ? { angle: CALC.angle } : {}) });
   if (!r.error){
     CALC.vars.ans = { ...r.store, show: r.value };
     if (r.assigned) CALC.vars[r.assigned] = { ...r.store, show: r.value };
