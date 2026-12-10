@@ -12,9 +12,9 @@ DEFAULT_PROFILE = """\
 name: Erez
 degree: Electrical engineering
 
-# Language for chat. Math, equations and code always go in English/LaTeX
-# (mixing Hebrew with LaTeX breaks right-to-left rendering).
-language: English
+# Language for chat: auto (answer in the language I write in), English, or Hebrew.
+# Math, equations and code always stay in English/LaTeX; the app lays Hebrew out right-to-left.
+language: auto
 
 # How explanations should feel.
 style:
@@ -60,11 +60,17 @@ def render_profile(p: dict) -> str:
     if p.get("_error"):
         lines.append(f"(Note: {p['_error']})")
     lines.append(f"Name: {p.get('name', 'the student')}. Studying: {p.get('degree', 'university courses')}.")
-    lang = p.get("language", "English")
-    lines.append(
-        f"Reply in {lang}. Equations, symbols and code always stay in English/LaTeX. "
-        "If the learner writes in another language, you may follow them for prose."
-    )
+    lang = str(p.get("language", "auto")).strip()
+    if lang.lower() in ("auto", "follow", "same", ""):
+        lines.append("Reply in the language the learner writes in (Hebrew or English). Equations, symbols and code always "
+                     "stay in English/LaTeX.")
+    else:
+        lines.append(f"Reply in {lang}. Equations, symbols and code always stay in English/LaTeX. "
+                     "If the learner writes in another language, you may follow them for prose.")
+    if lang.lower() in ("auto", "follow", "same", "", "hebrew", "עברית"):
+        lines.append("In Hebrew: write naturally right-to-left prose; keep each formula as its own $...$ (never Hebrew "
+                     "inside LaTeX), give a technical term in English in parentheses the first time (התנגדות (resistance)), "
+                     "and use the course glossary's terms when there is one.")
     style = p.get("style") or {}
     s = []
     if style.get("first_principles"):

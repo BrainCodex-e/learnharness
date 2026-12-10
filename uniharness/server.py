@@ -377,6 +377,24 @@ def create_app(cfg: Config, make_llm, make_brain=None, managed: bool = False) ->
             })
         return FileResponse(p)
 
+    @app.get("/api/courses/{slug}/glossary")
+    def glossary_get(slug: str):
+        from .tools.materials import Materials
+
+        return Materials(cfg.courses_dir).glossary(slug)
+
+    @app.post("/api/courses/{slug}/glossary")
+    async def glossary_add(slug: str, request: Request):
+        from .tools.materials import Materials
+
+        body = await request.json()
+        m = Materials(cfg.courses_dir)
+        if not m.exists(slug):
+            raise HTTPException(404)
+        if body.get("remove"):
+            return m.remove_term(slug, body["remove"])
+        return m.add_terms(slug, body.get("terms") or [])[1]
+
     @app.post("/api/courses")
     def create_course(name: str = Form(...), lecturer: str = Form("")):
         from .tools.materials import Materials

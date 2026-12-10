@@ -32,6 +32,38 @@ def tokenize(text: str) -> list[str]:
     return [t for t in TOKEN.findall(text.lower()) if len(t) > 1]
 
 
+HEB = re.compile(r"[\u0590-\u05FF]")
+FINALS, NONFINAL = set("ךםןףץ"), set("כמנפצ")
+
+
+def _reversed_line(line: str) -> bool:
+    """Correct Hebrew ends words with final forms (ך ם ן ף ץ) and starts them with regular ones (כ מ נ פ צ).
+    Text stored in visual (reversed) order shows the opposite."""
+    words = [w for w in re.findall(r"[\u0590-\u05FF]+", line) if len(w) > 1]
+    backwards = sum(w[0] in FINALS for w in words) + sum(w[-1] in NONFINAL for w in words)
+    forwards = sum(w[-1] in FINALS for w in words) + sum(w[0] in NONFINAL for w in words)
+    return backwards > forwards
+
+
+def _unvisual(line: str) -> str:
+    """Reverse a visually-ordered line, keeping numbers and Latin runs (formulas, English terms) readable."""
+    rev = line[::-1]
+    rev = re.sub(r"[A-Za-z0-9][A-Za-z0-9 .,=+\-*/^_()%]*[A-Za-z0-9)%]|[A-Za-z0-9]", lambda m: m.group(0)[::-1], rev)
+    swap = str.maketrans("()[]{}<>", ")(][}{><")
+    return rev.translate(swap)
+
+
+def fix_hebrew(text: str) -> str:
+    if not HEB.search(text):
+        return text
+    lines = text.split("\n")
+    bad = sum(_reversed_line(ln) for ln in lines if HEB.search(ln))
+    total = sum(1 for ln in lines if HEB.search(ln))
+    if total and bad / total >= 0.5:  # the PDF stores this page backwards: flip its Hebrew lines
+        return "\n".join(_unvisual(ln) if HEB.search(ln) else ln for ln in lines)
+    return text
+
+
 def extract_pages(path: Path) -> list[str]:
     """Return text per page (PDF) or per chunk (text files). Images have no text."""
     suf = path.suffix.lower()
@@ -40,7 +72,7 @@ def extract_pages(path: Path) -> list[str]:
 
         try:
             reader = PdfReader(str(path))
-            return [(p.extract_text() or "") for p in reader.pages]
+            return [fix_hebrew(p.extract_text() or "") for p in reader.pages]
         except Exception as e:  # scanned/odd PDFs: still listable, just not searchable
             return [f"[could not extract text: {e}]"]
     if suf in TEXT_EXT:
@@ -111,6 +143,44 @@ class Materials:
     def conventions(self, slug: str) -> str:
         p = self.root / slug / "conventions.md"
         return p.read_text(encoding="utf-8") if p.exists() else ""
+
+    # --- Hebrew ↔ English glossary -----------------------------------------
+    def glossary(self, slug: str) -> list[dict]:
+        import json
+
+        p = self.root / slug / "glossary.json"
+        try:
+            return json.loads(p.read_text(encoding="utf-8")) if p.exists() else []
+        except ValueError:
+            return []
+
+    def add_terms(self, slug: str, terms: list[dict]) -> tuple[int, list[dict]]:
+        import json
+
+        g = self.glossary(slug)
+        have = {t["en"].lower(): t for t in g}
+        added = 0
+        for t in terms:
+            he, en = str(t.get("he", "")).strip(), str(t.get("en", "")).strip()
+            if not he or not en:
+                continue
+            if en.lower() in have:
+                have[en.lower()].update({"he": he, **({"note": t["note"]} if t.get("note") else {})})
+            else:
+                item = {"he": he, "en": en, **({"note": str(t["note"])[:200]} if t.get("note") else {})}
+                g.append(item)
+                have[en.lower()] = item
+                added += 1
+        (self.root / slug).mkdir(parents=True, exist_ok=True)
+        (self.root / slug / "glossary.json").write_text(json.dumps(g, ensure_ascii=False, indent=1), encoding="utf-8")
+        return added, g
+
+    def remove_term(self, slug: str, en: str) -> list[dict]:
+        import json
+
+        g = [t for t in self.glossary(slug) if t["en"].lower() != en.lower()]
+        (self.root / slug / "glossary.json").write_text(json.dumps(g, ensure_ascii=False, indent=1), encoding="utf-8")
+        return g
 
     def files(self, slug: str) -> list[str]:
         d = self.root / slug
@@ -281,7 +351,27 @@ def t_add_convention(args, ctx: ToolContext) -> ToolResult:
     return ToolResult("Convention recorded; it will be in context from now on.", summary="convention saved", state_changed=True)
 
 
+def t_glossary(args, ctx: ToolContext) -> ToolResult:
+    slug = args.get("course") or ctx.session.course
+    if not slug:
+        return ToolResult("No active course.", is_error=True)
+    added, g = ctx.materials.add_terms(slug, args.get("terms") or [])
+    return ToolResult(f"Glossary for {slug}: +{added} term(s), {len(g)} in total. Use these exact Hebrew terms from now on.",
+                      summary=f"+{added} terms", state_changed=True)
+
+
 TOOLS = [
+    Tool(
+        "glossary_add",
+        "Add Hebrew ↔ English term pairs to the course glossary (e.g. {he: 'התנגדות', en: 'resistance'}), so Hebrew lectures "
+        "and English textbooks line up. Add terms when the lecturer's Hebrew word differs from the textbook's English, or "
+        "when the learner asks what something is called. Optional note (e.g. 'the lecturer says מוליכות for G').",
+        obj({"terms": {"type": "array", "items": {"type": "object", "properties": {"he": {"type": "string"}, "en": {"type": "string"},
+                                                                                  "note": {"type": "string"}}, "required": ["he", "en"]}},
+             "course": {"type": "string"}}, ["terms"]),
+        t_glossary,
+        label="Glossary",
+    ),
     Tool("list_courses", "List the learner's courses and every file in them.", obj({}), t_list_courses, label="Looking at your courses"),
     Tool(
         "create_course",

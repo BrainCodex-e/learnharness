@@ -39,6 +39,8 @@ def _q_from(value: float, unit: str) -> Q:
 
 def _canon_name(n: str) -> str:
     """R1 → R_1, Vout → Vout, C_2 → C_2 (so names with digits are one symbol)."""
+    if n == "atan2":
+        return n
     m = re.fullmatch(r"([A-Za-z]+)(\d+)", n)
     return f"{m.group(1)}_{m.group(2)}" if m else n
 

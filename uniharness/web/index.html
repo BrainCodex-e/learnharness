@@ -99,7 +99,7 @@ main{display:flex;flex-direction:column;height:100vh;min-width:0}
 .md table{border-collapse:collapse;margin:.5em 0;font-size:.94em;display:block;overflow-x:auto}
 .md th,.md td{border:1px solid var(--line);padding:5px 9px;text-align:left}
 .md th{background:var(--panel)}
-.md blockquote{margin:.5em 0;padding:.2em 0 .2em 12px;border-left:3px solid var(--accent);color:var(--muted)}
+.md blockquote{margin:.5em 0;padding-block:.2em;padding-inline:12px 0;border:0;border-inline-start:3px solid var(--accent);color:var(--muted)}
 .md em:only-child{color:var(--muted)}
 .katex-display{overflow-x:auto;overflow-y:hidden;padding:4px 0}
 .md [dir=rtl]{text-align:right}
@@ -236,6 +236,15 @@ math-field.mfield:focus-within{border-color:var(--accent);outline:none}
 .democard.circuitcard iframe{background:var(--bg)}
 .democard iframe{width:100%;border:0;background:#fff;display:block;resize:vertical}
 .micbtn.on{color:var(--bad);animation:brainpulse 1.2s infinite}
+
+/* ---------- right-to-left (Hebrew) ---------- */
+[dir=auto],[dir=rtl]{text-align:start;unicode-bidi:plaintext}
+.katex,.katex-display,code,pre,kbd,math-field,.mfield,.ctcode,.qrun,.fblank,#calcIn,.chi .cr,.chi .cs{direction:ltr;unicode-bidi:isolate}
+.katex-display{text-align:center}
+pre,.ctcode,.qrun{text-align:left}
+.md ul[dir=rtl],.md ol[dir=rtl]{padding-left:0;padding-right:1.4em}
+.msg.user[dir=rtl],.msg.user [dir=rtl]{text-align:right}
+textarea[dir=auto],input[dir=auto]{unicode-bidi:plaintext}
 
 /* ---------- engineering calculator ---------- */
 #calcPanel{position:fixed;right:18px;bottom:18px;width:min(440px,94vw);max-height:78vh;display:none;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 14px 44px rgba(0,0,0,.2);z-index:35}
@@ -440,6 +449,7 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-
     <div class="sec">
       <h4>Course <span><a id="lemidaLink" title="Connect Bar-Ilan Lemida (Moodle): files and deadlines sync automatically">🎓 Lemida</a> · <a id="uploadLink" title="Add lecture PDFs, homework, photos">+ files</a></span></h4>
       <select id="courseSel"></select>
+      <a id="glossLink" class="muted" style="font-size:12.5px;cursor:pointer;display:inline-block;margin-top:5px" title="Hebrew ↔ English terms for this course">🔤 terms</a>
       <input type="file" id="uploadInput" multiple hidden>
     </div>
 
@@ -562,6 +572,15 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-
   </div>
 </div>
 
+<dialog id="glossDlg">
+  <div style="display:flex;justify-content:space-between;align-items:center"><b>🔤 Terms · עברית ↔ English</b><span class="muted" id="glossCourse"></span></div>
+  <p class="muted" style="font-size:12.5px;margin:6px 0">So Hebrew lectures and English textbooks line up: the tutor uses these words, and adds new ones as you go.</p>
+  <input id="glossFind" placeholder="search…" style="width:100%;border:1px solid var(--line);border-radius:9px;padding:6px 9px;background:var(--bg);color:var(--ink);margin-bottom:6px">
+  <div id="glossList" style="max-height:46vh;overflow:auto"></div>
+  <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:6px;margin-top:8px"><input id="glossHe" dir="rtl" placeholder="עברית" style="border:1px solid var(--line);border-radius:9px;padding:6px 9px;background:var(--bg);color:var(--ink)"><input id="glossEn" placeholder="English" style="border:1px solid var(--line);border-radius:9px;padding:6px 9px;background:var(--bg);color:var(--ink)"><button class="btn primary" id="glossAdd">Add</button></div>
+  <div class="row"><button class="btn" id="glossClose">Close</button></div>
+</dialog>
+
 <dialog id="phoneDlg">
   <div style="display:flex;justify-content:space-between;align-items:center"><b>📱 Phone buddy</b><span class="muted" id="phoneState"></span></div>
   <div id="phoneBody"></div>
@@ -665,11 +684,21 @@ function renderMd(src){
     try { return katex.renderToString(b, { displayMode:d, throwOnError:false, strict:false }); }
     catch(e){ return `<code>${b}</code>`; }
   });
-  return html;
+  // every block picks its own direction from its first strong letter: Hebrew right-to-left, English left-to-right
+  return html.replace(/<(p|li|ul|ol|h[1-6]|blockquote|td|th|dd|dt)(?=[\s>])(?![^>]*\sdir=)/g, '<$1 dir="auto"');
 }
-function dirFix(el){ // Hebrew paragraphs read right-to-left
-  el.querySelectorAll("p,li").forEach(p => { if (/^[\s*_#>-]*[֐-׿]/.test(p.textContent)) p.setAttribute("dir","rtl"); });
+function dirFix(el){ // containers (lists, quotes) follow their first letter; dir=auto alone skips children that have their own dir
+  el.querySelectorAll("ul,ol,blockquote").forEach(l => {
+    const w = document.createTreeWalker(l, NodeFilter.SHOW_TEXT, { acceptNode: n => n.parentElement.closest(".katex,code,pre") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
+    let m = null; while (!m && w.nextNode()) m = w.currentNode.data.match(/[A-Za-z\u0590-\u05FF]/);
+    l.setAttribute("dir", m && /[\u0590-\u05FF]/.test(m[0]) ? "rtl" : "ltr");
+  });
 }
+/* inputs and generated labels: direction follows what's typed */
+const AUTO_DIR = "textarea:not(.code):not(.qcode), input[type=text]:not(.fblank):not(#calcIn):not(.funit):not(#lemSite):not(.mfield), input:not([type]):not(.fblank):not(#calcIn):not(.funit), #title, #hist li, #upList li, #learnedList li, #parkList li, .qopt span, .fcard, #sideList div, .chi .ce, #planGoal, #planHere, .gchip";
+function autoDir(root){ (root.matches && root.matches(AUTO_DIR) ? [root] : []).concat([...(root.querySelectorAll ? root.querySelectorAll(AUTO_DIR) : [])]).forEach(x => { if (!x.hasAttribute("dir")) x.setAttribute("dir", "auto"); }); }
+new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => n.nodeType === 1 && autoDir(n)))).observe(document.documentElement, { childList:true, subtree:true });
+document.addEventListener("DOMContentLoaded", () => autoDir(document.body));
 const esc = s => (s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 
 /* ---------------- rendering ---------------- */
@@ -691,6 +720,7 @@ function userBubble(text, nAtt){
     if (nAtt){ const a = document.createElement("div"); a.className = "att"; a.textContent = `📎 ${nAtt} attachment${nAtt>1?"s":""}`; d0.appendChild(a); }
     $("#thread").appendChild(d0); return d0;
   }
+  d.setAttribute("dir", "auto");
   d.textContent = text.replace(/^\[Switched to ([\w-]+) mode\]\s*(Start this mode:.*)?/, "→ $1 mode ").replace(/^\[Answer to (q\d+)\]\s*/, "✍ ");
   if (nAtt) { const a = document.createElement("div"); a.className = "att"; a.textContent = `📎 ${nAtt} attachment${nAtt>1?"s":""}`; d.appendChild(a); }
   $("#thread").appendChild(d);
@@ -800,6 +830,7 @@ function applyState(st){
   for (const c of st.courses || []) sel.add(new Option(c.name, c.slug));
   sel.add(new Option("+ New course…", "__new"));
   sel.value = st.course || "";
+  $("#glossLink").style.display = st.course ? "" : "none";
   // modes
   document.querySelectorAll(".mode").forEach(b => b.classList.toggle("on", b.dataset.name === st.skill));
   // plan
@@ -1614,12 +1645,37 @@ function renderPhone(st){
 $("#phoneBtn").onclick = openPhone;
 $("#labBtn").onclick = () => openLab(null);
 
+/* ---------------- 🔤 course glossary ---------------- */
+let GL = [];
+async function openGloss(){
+  const c = state.st && state.st.course; if (!c) return;
+  $("#glossCourse").textContent = ((state.st.courses || []).find(x => x.slug === c) || {}).name || c;
+  GL = await (await fetch(`/api/courses/${c}/glossary`)).json(); renderGloss(); $("#glossDlg").showModal(); $("#glossHe").focus();
+}
+function renderGloss(){
+  const q = $("#glossFind").value.trim().toLowerCase();
+  const rows = GL.filter(t => !q || t.he.includes(q) || t.en.toLowerCase().includes(q));
+  $("#glossList").innerHTML = rows.length ? `<table style="width:100%;border-collapse:collapse;font-size:14px">${rows.map(t => `<tr style="border-bottom:1px solid var(--line)"><td dir="rtl" style="padding:5px;text-align:right;font-weight:600">${esc(t.he)}</td><td style="padding:5px">${esc(t.en)}${t.note ? `<div class="muted" dir="auto" style="font-size:12px">${esc(t.note)}</div>` : ""}</td><td style="width:24px"><button class="iconbtn" data-rm="${esc(t.en)}" title="remove">✕</button></td></tr>`).join("")}</table>`
+    : `<div class="muted" style="padding:10px 0">${GL.length ? "No match." : "No terms yet. Add a pair below, or ask the tutor “what's this called in English?”"}</div>`;
+  $("#glossList").querySelectorAll("[data-rm]").forEach(b => b.onclick = async () => { GL = await (await fetch(`/api/courses/${state.st.course}/glossary`, { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ remove: b.dataset.rm }) })).json(); renderGloss(); });
+}
+$("#glossLink").onclick = openGloss;
+$("#glossFind").oninput = renderGloss;
+$("#glossClose").onclick = () => $("#glossDlg").close();
+$("#glossAdd").onclick = async () => {
+  const he = $("#glossHe").value.trim(), en = $("#glossEn").value.trim(); if (!he || !en) return;
+  GL = await (await fetch(`/api/courses/${state.st.course}/glossary`, { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ terms:[{ he, en }] }) })).json();
+  $("#glossHe").value = ""; $("#glossEn").value = ""; $("#glossHe").focus(); renderGloss();
+};
+$("#glossEn").addEventListener("keydown", e => { if (e.key === "Enter") $("#glossAdd").click(); });
+
 /* ---------------- 🧮 engineering calculator ---------------- */
 const CALC = { hist: [], vars: {}, idx: -1 };
 try { CALC.hist = JSON.parse(localStorage.getItem("uh_calc_hist") || "[]"); CALC.vars = JSON.parse(localStorage.getItem("uh_calc_vars") || "{}"); } catch (e) {}
 const calcSave = () => { try { localStorage.setItem("uh_calc_hist", JSON.stringify(CALC.hist.slice(-60))); localStorage.setItem("uh_calc_vars", JSON.stringify(CALC.vars)); } catch (e) {} };
 const KEYS = [["(", "("], [")", ")"], ["^", "^"], ["√", "sqrt("], ["π", "pi"], ["j", "j"], ["‖", " || "], ["→", " in "],
   ["sin", "sin("], ["cos", "cos("], ["tan", "tan("], ["ln", "ln("], ["log", "log10("], ["dB", "dB("], ["|x|", "abs("], ["∠", "arg("],
+  ["sin⁻¹", "asin("], ["cos⁻¹", "acos("], ["tan⁻¹", "atan("], ["atan2", "atan2("], ["sinh", "sinh("], ["cosh", "cosh("], ["tanh", "tanh("], ["°", " deg", 1],
   ["Ω", " Ω", 1], ["kΩ", " kΩ", 1], ["V", " V", 1], ["mA", " mA", 1], ["µF", " uF", 1], ["nF", " nF", 1], ["mH", " mH", 1], ["Hz", " Hz", 1],
   ["k", "k", 1], ["M", "M", 1], ["m", "m", 1], ["u", "u", 1], ["n", "n", 1], ["p", "p", 1], ["W", " W", 1], ["s", " s", 1]];
 function calcRender(){
@@ -1627,7 +1683,7 @@ function calcRender(){
       <div class="ce"><span>${esc(h.expr)}</span><span class="cacts">${h.error ? "" : `<button data-act="chat" title="put into your message">→ chat</button><button data-act="copy">copy</button>`}</span></div>
       <div class="cr">${h.error ? "⚠ " + esc(h.error) : (h.assigned ? `${esc(h.assigned)} = ` : "") + esc(h.value)}</div>
       ${!h.error && (h.si !== h.value || h.polar) ? `<div class="cs">${esc(h.si)}${h.polar && !String(h.value).includes("∠") ? " · " + esc(h.polar) : ""}</div>` : ""}</div>`).join("")
-    : `<div class="muted" style="font-size:12.5px;line-height:1.5">Units work everywhere: <code>10 kΩ * 2 mA</code>, <code>c / 2.4 GHz in cm</code>.<br>SPICE suffixes: <code>4.7k</code>, <code>10n</code>, <code>2.2u</code> (milli needs a unit: <code>5 mA</code>).<br><code>R1 = 4.7k</code> stores; <code>R1 || 10k</code> is parallel; <code>(3+4j) in polar</code>; <code>dB(0.5)</code>.<br>Constants: c, q, k_B, eps0, mu0, h, g, V_T.</div>`;
+    : `<div class="muted" style="font-size:12.5px;line-height:1.5">Units work everywhere: <code>10 kΩ * 2 mA</code>, <code>c / 2.4 GHz in cm</code>.<br>SPICE suffixes: <code>4.7k</code>, <code>10n</code>, <code>2.2u</code> (milli needs a unit: <code>5 mA</code>).<br><code>R1 = 4.7k</code> stores; <code>R1 || 10k</code> is parallel; <code>(3+4j) in polar</code>; <code>dB(0.5)</code>.<br>Angles: <code>sin(30 deg)</code>, <code>asin(0.5) in deg</code>, <code>atan2(y, x)</code>.<br>Constants: c, q, k_B, eps0, mu0, h, g, V_T.</div>`;
   $("#calcHist").scrollTop = 1e9;
   $("#calcVars").innerHTML = Object.entries(CALC.vars).filter(([k]) => k !== "ans").map(([k, v]) => `<span data-v="${esc(k)}" title="click to insert">${esc(k.replace(/_(\d+)$/, "$1"))}<b>= ${esc(v.show)}</b> <b data-rm="${esc(k)}">✕</b></span>`).join("");
   $("#calcHist").querySelectorAll(".chi").forEach(el => el.onclick = (ev) => {
@@ -1893,7 +1949,7 @@ function solveCard(q){
   });
   const mp = c.querySelector(".mpal");
   if (mp) eqPalette(mp, ins => { const f = focused || stepsEl.querySelector(".mfield"); if (f) eqInsertInto(f, ins); },
-    [["\\frac{a}{b}","\\frac{#@}{#?}"],["x^{n}","#@^{#?}"],["x_{i}","#@_{#?}"],["\\sqrt{x}","\\sqrt{#0}"],["\\left(\\,\\right)","\\left(#0\\right)"],["\\cdot","\\cdot"],["\\pi","\\pi"],["\\omega","\\omega"],["\\theta","\\theta"],["\\Delta","\\Delta"],["j","j"],["e^{x}","e^{#?}"],["\\sin","\\sin\\left(#0\\right)"],["\\cos","\\cos\\left(#0\\right)"],["\\ln","\\ln\\left(#0\\right)"],["\\log","\\log_{10}\\left(#0\\right)"],["|x|","\\left|#0\\right|"],["^{\\circ}","^{\\circ}"]]);
+    [["\\frac{a}{b}","\\frac{#@}{#?}"],["x^{n}","#@^{#?}"],["x_{i}","#@_{#?}"],["\\sqrt{x}","\\sqrt{#0}"],["\\left(\\,\\right)","\\left(#0\\right)"],["\\cdot","\\cdot"],["\\pi","\\pi"],["\\omega","\\omega"],["\\theta","\\theta"],["\\Delta","\\Delta"],["j","j"],["e^{x}","e^{#?}"],["\\sin","\\sin\\left(#0\\right)"],["\\cos","\\cos\\left(#0\\right)"],["\\tan","\\tan\\left(#0\\right)"],["\\arcsin","\\arcsin\\left(#0\\right)"],["\\arccos","\\arccos\\left(#0\\right)"],["\\arctan","\\arctan\\left(#0\\right)"],["\\ln","\\ln\\left(#0\\right)"],["\\log","\\log_{10}\\left(#0\\right)"],["|x|","\\left|#0\\right|"],["^{\\circ}","^{\\circ}"]]);
   (locked ? Promise.resolve() : ensureMathLive()).then(build);
   return c;
 }

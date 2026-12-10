@@ -42,3 +42,14 @@ def test_parts():
     assert color_code(4700) == ["yellow", "violet", "red"] and color_code(10) == ["brown", "black", "black"]
     assert color_code(1.5e6, 5) == ["brown", "green", "black", "yellow"]
     assert from_colors(["yellow", "violet", "red"]) == 4700 and from_colors(["brown", "black", "gold"]) == 1.0
+
+
+def test_inverse_and_hyperbolic_trig():
+    from uniharness.calc import evaluate
+    v = lambda e: evaluate(e, {}).get("value", evaluate(e, {}).get("error"))
+    assert v("asin(0.5) in deg") == "30 deg" and v("arcsin(0.5) in deg") == "30 deg"
+    assert v("acos(0.5) in deg") == "60 deg" and v("atan(1) in deg") == "45 deg"
+    assert v("atan2(1, -1) in deg") == "135 deg" and v("atan2(3 V, 4 V) in deg") == "36.8699 deg"
+    assert "same units" in v("atan2(1 V, 2 A)")
+    assert v("asinh(1)") == "0.881374"  # not asin·h (Planck)
+    assert v("log10(1000)") == "3"

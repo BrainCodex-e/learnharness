@@ -178,6 +178,14 @@ The bot runs from this computer (no server anywhere), and only answers the one c
 - **Automatic wrap-up.** Starting a new session, switching sessions, closing the tab, or 20 quiet minutes wraps the old session up in the background: the rest of what you learned goes into memory, and a two-line summary is saved for next time. `/done` still works too.
 - **General course.** If you study with no course picked, the session is filed under **General**, so mastery, reviews and plans still count. Switch to the real course later (`/course Signals`, or the tutor does it) and that session's progress moves with it.
 
+## Hebrew (RTL)
+
+- **Every paragraph picks its own direction.** Hebrew reads right-to-left and English left-to-right, even in a mixed message. Lists and quotes follow their first word; text boxes follow what you type.
+- **Math and code always stay left-to-right**, so $\omega_c = 1/RC$ inside a Hebrew sentence comes out the right way round.
+- **Backwards PDFs are fixed.** Many Hebrew lecture PDFs store text in visual order, which extracts as "לגעמה". Pages like that are detected from final letters (ם ן ץ…) that sit at the start of words, then flipped. Formulas and numbers inside them are kept intact.
+- **Reply language** is set by `language:` in your profile: `auto` (the tutor answers in whatever language you write in; this is the default), `Hebrew` or `English`. In Hebrew, the first time a technical term comes up, the tutor writes its English name next to it: התנגדות (resistance).
+- **🔤 terms** under the course picker is a Hebrew ↔ English glossary for each course, so the lecturer's Hebrew and the textbook's English line up. The tutor adds terms as you go (`glossary_add`) and uses them from then on. You can also add or remove terms yourself.
+
 ## Memory: one graph (graph RAG)
 
 Everything UniHarness remembers is **one graph**, which it calls the brain:

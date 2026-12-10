@@ -102,6 +102,10 @@ class Agent:
             conv = self.materials.conventions(s.course).strip()
             if conv:
                 dyn.append("## Lecturer's conventions (these override textbook defaults)\n" + conv)
+            gl = self.materials.glossary(s.course)
+            if gl:
+                dyn.append("## Course glossary (Hebrew ↔ English; use these terms)\n" + "; ".join(
+                    f"{t['he']} = {t['en']}" + (f" ({t['note']})" if t.get("note") else "") for t in gl[:80]))
             files = self.materials.files(s.course)
             if files:
                 dyn.append("## Files\n" + "\n".join(f"- {f}" for f in files[:80]))

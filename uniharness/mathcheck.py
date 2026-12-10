@@ -166,7 +166,8 @@ UGREEK = dict(zip("αβγδεζηθικλμνξρστυφχψωΓΔΘΛΞΣΦΨ�
 FUNCS = {
     "sin": sp.sin, "cos": sp.cos, "tan": sp.tan, "cot": sp.cot, "sec": sp.sec, "csc": sp.csc, "arcsin": sp.asin,
     "arccos": sp.acos, "arctan": sp.atan, "asin": sp.asin, "acos": sp.acos, "atan": sp.atan, "sinh": sp.sinh, "cosh": sp.cosh,
-    "tanh": sp.tanh, "exp": sp.exp, "ln": sp.log, "log": lambda x: sp.log(x, 10), "sqrt": sp.sqrt, "abs": sp.Abs,
+    "tanh": sp.tanh, "asinh": sp.asinh, "acosh": sp.acosh, "atanh": sp.atanh, "arcsinh": sp.asinh, "arccosh": sp.acosh,
+    "arctanh": sp.atanh, "arccot": sp.acot, "acot": sp.acot, "atan2": sp.atan2, "exp": sp.exp, "ln": sp.log, "log": lambda x: sp.log(x, 10), "sqrt": sp.sqrt, "abs": sp.Abs,
     "Re": sp.re, "Im": sp.im, "arg": sp.arg, "sinc": lambda x: sp.sin(x) / x,
     "dB": lambda x: 20 * sp.log(sp.Abs(x), 10), "log10": lambda x: sp.log(x, 10), "log2": lambda x: sp.log(x, 2),
 }
@@ -294,6 +295,13 @@ def tokenize(s: str, ctx: Ctx) -> list[Tok]:
             m = re.match(r"[A-Za-z]+", s[i:])
             run = m.group(0)
             i += m.end()
+            if run.endswith("atan") and s[i:i + 2] == "2(":  # atan2(y, x)
+                if run[:-4]:
+                    s_pre = run[:-4]
+                    out.extend(Tok("id", ch) for ch in s_pre[:-1]); push_id(s_pre[-1])
+                out.append(Tok("func", "atan2"))
+                i += 1
+                continue
             glued = {nm.replace("_", ""): nm for nm in ctx.names if "_" in nm}
             if run in glued and not (i < n and s[i] == "_"):  # 'Vin' typed for V_in
                 out.append(Tok("id", glued[run]))
@@ -498,6 +506,15 @@ class _Parser:
                 self.take()
                 power = self.unary_noimplicit()
             nxt = self.peek()
+            if tok.v == "atan2":
+                self.expect("lp", "atan2(y, x)")
+                y = self.expr()
+                if not (self.peek() and self.peek().k == "op" and self.peek().v == ","):
+                    raise MathError("atan2 takes two numbers: atan2(y, x)")
+                self.take()
+                x = self.expr()
+                self.expect("rp", "a closing bracket")
+                return sp.atan2(y, x)
             if nxt and nxt.k in ("lp", "lb"):
                 self.take()
                 arg = self.expr()
@@ -612,6 +629,11 @@ def qeval(e, env: dict[str, Q]) -> Q:
         return Q(complex(q.v).real if isinstance(e, sp.re) else complex(q.v).imag, q.d)
     if isinstance(e, sp.arg):
         return Q(cmath.phase(qeval(e.args[0], env).v))
+    if isinstance(e, sp.atan2):  # atan2(y, x): y and x just need the same units
+        y, x = qeval(e.args[0], env), qeval(e.args[1], env)
+        if y.d != x.d:
+            raise DimError(f"atan2(y, x) needs y and x in the same units ({_dname(y.d)} vs {_dname(x.d)})")
+        return Q(math.atan2(complex(y.v).real, complex(x.v).real), NONE)
     if isinstance(e, sp.Function) or isinstance(e, sp.factorial):
         qs = [qeval(a, env) for a in e.args]
         for q in qs:
