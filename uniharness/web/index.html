@@ -1247,12 +1247,25 @@ async function draw3D(d){
     const best = Object.entries(votes).sort((a, b) => b[1] - a[1])[0]; if (best) n._c = best[0]; });
   nodes.forEach(n => n._c = n._c || "shared");
   const clusterOf = n => n._c;
-  // clusters sit on a sphere (golden-angle spiral) so courses become separate glowing regions
-  const keys = [...new Set(nodes.map(clusterOf))].sort(), R = 40 + 13 * Math.sqrt(nodes.length), centers = {};
+  // courses become separate glowing regions. The spacing follows the clusters' own sizes (not the total count),
+  // so a course with 2 memories sits next to one with 40 instead of being flung to the edge of the screen.
+  const keys = [...new Set(nodes.map(clusterOf))].sort(), centers = {};
+  const size = {}; nodes.forEach(n => size[clusterOf(n)] = (size[clusterOf(n)] || 0) + 1);
+  const rad = k => 10 + 7 * Math.sqrt(size[k]);  // rough radius a cluster of that size settles to
   G3.hues = {}; keys.forEach((k, i) => G3.hues[k] = Math.round((205 + i * 137.508) % 360));  // golden-angle: neighbours never share a hue
+  const big = keys.reduce((m, k) => Math.max(m, rad(k)), 0);
+  if (keys.length === 1) centers[keys[0]] = { x:0, y:0, z:0 };
+  else if (keys.length <= 7){  // a few courses: a ring, each spaced by its size
+    const tot = keys.reduce((t, k) => t + 2 * rad(k) + 16, 0), Rr = Math.max(tot / (2 * Math.PI), big + 18);
+    let th = 0; keys.forEach(k => { const w = (2 * rad(k) + 16) / tot * 2 * Math.PI; th += w / 2;
+      centers[k] = { x: Rr * Math.cos(th), y: (keys.indexOf(k) % 2 ? 1 : -1) * Rr * .12, z: Rr * Math.sin(th) }; th += w / 2; });
+  } else {  // many courses: a sphere (golden-angle spiral)
+    const Rs = big + 8 * Math.sqrt(keys.length) * Math.sqrt(nodes.length / keys.length);
+    keys.forEach((k, i) => { const y = 1 - 2 * (i + .5) / keys.length, r = Math.sqrt(1 - y*y), th = i * 2.39996;
+      centers[k] = { x: Rs * r * Math.cos(th), y: Rs * y * .8, z: Rs * r * Math.sin(th) }; });
+  }
+  const R = Math.max(big, ...keys.map(k => Math.hypot(centers[k].x, centers[k].y, centers[k].z) + rad(k)));
   G3.R = R;
-  keys.forEach((k, i) => { const y = keys.length === 1 ? 0 : 1 - 2 * (i + .5) / keys.length, r = Math.sqrt(1 - y*y), th = i * 2.39996;
-    centers[k] = { x: R * r * Math.cos(th), y: R * y * .8, z: R * r * Math.sin(th) }; });
   nodes.forEach(n => { const c = centers[clusterOf(n)]; n.x = c.x + (Math.random() - .5) * 30; n.y = c.y + (Math.random() - .5) * 30; n.z = c.z + (Math.random() - .5) * 30; });
   G3.objs.clear(); G3.byId = byId;
   if (!G3.graph){
@@ -1268,36 +1281,38 @@ async function draw3D(d){
       .linkColor(l => { const a = typeof l.source === "object" ? l.source : G3.byId.get(l.source), b = typeof l.target === "object" ? l.target : G3.byId.get(l.target);
         return a && b && a._c !== b._c ? "hsl(210, 30%, 32%)" : `hsl(${clusterHue((a && a._c) || "x")}, 55%, 76%)`; })  // bridges between courses: faint filaments
       .linkCurvature(l => { const a = typeof l.source === "object" ? l.source : G3.byId.get(l.source), b = typeof l.target === "object" ? l.target : G3.byId.get(l.target);
-        return a && b && a._c !== b._c ? .35 : .08; })
-      .linkOpacity(.34).linkWidth(0)
+        return a && b && a._c !== b._c ? .12 : .06; })
+      .linkOpacity(.3).linkWidth(0)
       .linkDirectionalParticleWidth(1.4).linkDirectionalParticleSpeed(.012).linkDirectionalParticleColor(() => "#e8f6ff")
       .onNodeClick(n => { flyTo(n); showNode(n.id); })
       .onBackgroundClick(() => { G3.graph.controls().autoRotate = true; });
     const ctl = G3.graph.controls(); ctl.autoRotate = true; ctl.autoRotateSpeed = .35; ctl.enableDamping = true;
     let idle; ctl.addEventListener("start", () => { ctl.autoRotate = false; clearTimeout(idle); });
     ctl.addEventListener("end", () => { idle = setTimeout(() => ctl.autoRotate = true, 9000); });
-    const sc = G3.graph.scene(); sc.fog = new THREE.FogExp2(0x000000, .0011);
+    const sc = G3.graph.scene(); sc.fog = new THREE.FogExp2(0x000000, .0006);
     try {
-      const bloom = new UnrealBloomPass(new THREE.Vector2(el.clientWidth, el.clientHeight), 1.05, .6, .12);
+      const bloom = new UnrealBloomPass(new THREE.Vector2(el.clientWidth, el.clientHeight), .8, .15, .45);  // tight glow: no grey haze disc
       G3.graph.postProcessingComposer().addPass(bloom);
     } catch(e){ console.warn("bloom unavailable", e); }
     G3.graph.onEngineTick(() => placeLabels());
+    G3.graph.onEngineStop(() => { if (G3.fitPending){ G3.fitPending = false; G3.graph.zoomToFit(800, 60); } });  // frame it once the layout has settled
     new ResizeObserver(() => { if (G3.graph) G3.graph.width(el.clientWidth).height(el.clientHeight); }).observe(el);
   }
   // pull each node toward its cluster's centre: dendrite clusters instead of one hairball
   G3.graph.d3Force("cluster", alpha => { for (const n of nodes){ const c = centers[clusterOf(n)]; const k = .14 * alpha;
       n.vx += (c.x - n.x) * k; n.vy += (c.y - n.y) * k; n.vz += (c.z - n.z) * k; } });
-  G3.graph.d3Force("charge").strength(n => n.type === "course" ? -260 : -38);
+  G3.graph.d3Force("charge").strength(n => n.type === "course" ? -140 : -38).distanceMax(R * 1.2);  // repulsion stays local: clusters don't push each other off-screen
   G3.graph.d3Force("link").distance(l => ({ about:14, because:20, needed_for:34, covers:55, in:50, for:50 }[l.kind] || 24)).strength(l => { const a = typeof l.source === "object" ? l.source : byId.get(l.source), b = typeof l.target === "object" ? l.target : byId.get(l.target);
       if (["covers","in","for"].includes(l.kind)) return .03; return a && b && a._c !== b._c ? .015 : .6; });  // bridges between courses stay long and loose
   G3.graph.width(el.clientWidth).height(el.clientHeight).resumeAnimation().graphData({ nodes, links });
   // floating cluster names
   const sc = G3.graph.scene(); G3.labels.forEach(l => sc.remove(l.sprite)); G3.labels = [];
   const names = Object.fromEntries(((state.st||{}).courses || []).map(c => [c.slug, c.name]));
-  keys.forEach(k => { const sp = textSprite(names[k] || (k === "shared" ? "Shared" : k), `hsl(${clusterHue(k)}, 75%, 78%)`);
+  keys.filter(k => k !== "shared" || (size[k] || 0) >= 4).forEach(k => { const sp = textSprite(names[k] || (k === "shared" ? "Shared" : k), `hsl(${clusterHue(k)}, 75%, 78%)`);
     const f = Math.max(1, R / 110); sp.scale.multiplyScalar(f); sc.add(sp); G3.labels.push({ key:k, sprite:sp }); });
   G3.nodes = nodes; G3.clusterOf = clusterOf;
-  setTimeout(() => G3.graph.zoomToFit(900, 40), 1600);
+  G3.fitPending = true; G3.graph.cooldownTime(6000);
+  setTimeout(() => G3.graph.zoomToFit(900, 60), 1600);
   if (G3.pendingFire){ const f = G3.pendingFire; G3.pendingFire = null; setTimeout(() => fire(f), 2200); }
 }
 function placeLabels(){
