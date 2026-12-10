@@ -29,6 +29,7 @@ def create_app(cfg: Config, make_llm, make_brain=None, managed: bool = False) ->
     load_profile(cfg.profile_path)  # writes the default profile on first run
     app = FastAPI(title="UniHarness")
     app.mount("/vendor", StaticFiles(directory=WEB / "vendor"), name="vendor")
+    app.mount("/circuit", StaticFiles(directory=WEB / "circuit", html=True), name="circuit")
     agents: dict[str, Agent] = {}
     locks: dict[str, threading.Lock] = {}
     llm_holder: dict = {}

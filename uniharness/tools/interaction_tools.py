@@ -479,6 +479,28 @@ def _solve_message(q, ans):
     return [{"type": "text", "text": "\n".join(lines)}, {"type": "text", "text": tutor}], verdict
 
 
+# --------------------------------------------------------------------------- circuit lab
+def t_circuit(args, ctx: ToolContext) -> ToolResult:
+    from ..circuit import normalise
+
+    try:
+        c, problems = normalise(args)
+    except (ValueError, TypeError) as e:
+        return ToolResult(f"Can't build that circuit: {e}", is_error=True)
+    nodes = c.pop("_nodes")
+    work = ctx.cfg.sessions_dir / f"{ctx.session.id}_files"
+    work.mkdir(parents=True, exist_ok=True)
+    n = len(list(work.glob("circuit_*.json"))) + 1
+    (work / f"circuit_{n}.json").write_text(json.dumps(c), encoding="utf-8")
+    card = {"url": f"/circuit/?embed=1&src=/files/{ctx.session.id}/circuit_{n}.json", "title": c["title"], "height": int(args.get("height", 470)),
+            "src": f"/files/{ctx.session.id}/circuit_{n}.json"}
+    msg = (f"Circuit '{c['title']}' is in the learner's circuit lab (live simulator: they can run it, probe, edit, sweep). "
+           f"Connectivity: {nodes}."
+           + (" PROBLEMS: " + "; ".join(problems) + " (fix with another show_circuit call)." if problems else " Wiring checks out.")
+           + " Their measurements come back only if they press 'Ask the tutor', so compute what you need with run_python.")
+    return ToolResult(msg, summary=c["title"][:60], circuit=card)
+
+
 # --------------------------------------------------------------------------- interactive demos
 DEMO_SHELL = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>body{{font:15px system-ui,sans-serif;margin:12px;color:#1f2328;background:#fff}}input[type=range]{{width:220px}}label{{display:block;margin:6px 0}}</style>
@@ -751,6 +773,36 @@ TOOLS = [
         ),
         t_solve,
         label="Solve panel",
+    ),
+    Tool(
+        "show_circuit",
+        "Put a circuit in the learner's CIRCUIT LAB: a real-time simulator like Falstad/CircuitJS (moving current dots, voltage "
+        "colours, oscilloscope, DC operating point, AC sweep/Bode plot, sliders). They can run it, probe it and edit it. "
+        "LAYOUT on an integer grid (x right, y DOWN), one unit ≈ one grid square; keep parts 4–8 units long, the circuit about "
+        "20×14. Two-terminal parts go from (x1,y1) to (x2,y2): resistor{r}, capacitor{c}, inductor{l}, vsource{v} (x1,y1 is −, "
+        "x2,y2 is +), acsource{amp,freq,offset,wave:sine|square|triangle} (same polarity), isource{i} (pushes current from "
+        "terminal 1 to terminal 2), switch{closed}, diode/led (anode at x1,y1), probe (a voltmeter), wire. ground{x1,y1}. "
+        "Three-terminal parts sit at (x1,y1) with rot 0..3 (90° steps clockwise) and flip: npn/pnp{beta}: base (x1,y1), "
+        "collector (x1+2,y1−2), emitter (x1+2,y1+2); nmos/pmos{vt,k}: gate, drain, source at the same offsets; opamp: in− "
+        "(x1,y1−1), in+ (x1,y1+1), out (x1+4,y1). Parts connect where endpoints meet; an endpoint on a wire's middle joins it. "
+        "Values accept prefixes ('4.7k', '10u', '1meg'). scope: [{node:[x,y]} or {element: index, what: 'v'|'i'}]; "
+        "analysis: 'tran' (run), 'op' (show DC node voltages), 'ac' with ac: {probe:[x,y], fstart, fstop}; start: 'zero' "
+        "(caps discharged) or 'op'; dt: timestep. You get the node connectivity back: check it.",
+        obj(
+            {
+                "title": {"type": "string"},
+                "elements": {"type": "array", "items": {"type": "object"}},
+                "scope": {"type": "array", "items": {"type": "object"}},
+                "analysis": {"type": "string", "enum": ["tran", "op", "ac"]},
+                "ac": {"type": "object"},
+                "start": {"type": "string", "enum": ["zero", "op"]},
+                "dt": {"type": "string"},
+                "speed": {"type": "integer"},
+            },
+            ["title", "elements"],
+        ),
+        t_circuit,
+        label="Circuit lab",
     ),
     Tool(
         "show_demo",

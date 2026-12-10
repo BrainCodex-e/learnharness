@@ -228,6 +228,12 @@ math-field.mfield:focus-within{border-color:var(--accent);outline:none}
 .wiplot{width:100%;height:260px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
 .democard{border:1px solid var(--line);border-radius:14px;overflow:hidden;margin:12px 0;background:var(--panel)}
 .democard .dt{display:flex;justify-content:space-between;align-items:center;padding:7px 12px;font-size:13.5px;border-bottom:1px solid var(--line)}
+#labOv{position:fixed;inset:0;z-index:50;background:var(--bg);display:none;flex-direction:column}
+#labOv.on{display:flex}
+#labOv .labhead{display:flex;gap:12px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line)}
+#labOv .labhead .btn{margin-left:auto}
+#labOv iframe{flex:1;border:0;width:100%}
+.democard.circuitcard iframe{background:var(--bg)}
 .democard iframe{width:100%;border:0;background:#fff;display:block;resize:vertical}
 .micbtn.on{color:var(--bad);animation:brainpulse 1.2s infinite}
 
@@ -454,6 +460,7 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-
       <span class="badge course" id="courseBadge" hidden></span>
       <span class="badge probe" id="probeBadge" hidden>🔍 measuring what you know</span>
       <button class="badge" id="modeBadge" hidden title="Click to leave this mode"></button>
+      <button class="btn" id="labBtn" title="Circuit lab: draw and simulate circuits">🔌</button>
       <button class="btn" id="phoneBtn" title="Phone buddy: reviews, deadlines and questions in Telegram">📱</button>
       <button class="btn" id="fcBtn" title="Flashcards due for review">🃏 <span id="fcCount">0</span></button>
       <button class="btn" id="sideBtn" title="Ask a quick side question without derailing the lesson">💬 Aside</button>
@@ -664,6 +671,7 @@ function planCardEl(p){
 }
 function placeTool(bubble, before, p){ // quiet tools collect into one muted row
   if (p.question && !p.pending){ const c = questionCard(p.question); before ? bubble.insertBefore(c, before) : bubble.appendChild(c); return c; }
+  if (p.circuit && !p.pending){ const c = circuitCard(p.circuit); before ? bubble.insertBefore(c, before) : bubble.appendChild(c); return c; }
   if (p.demo && !p.pending){ const c = demoCard(p.demo); before ? bubble.insertBefore(c, before) : bubble.appendChild(c); return c; }
   if (p.name === "plan_init" && !p.pending && p.ok !== false){ const c = planCardEl(p); before ? bubble.insertBefore(c, before) : bubble.appendChild(c); return c; }
   if (p.card){ const c = cardEl(p.card); before ? bubble.insertBefore(c, before) : bubble.appendChild(c); return c; }
@@ -864,7 +872,7 @@ async function send(textOverride, opts = {}){
           const c = placeTool(bubble, typing, { ...ev, pending:true }); chips[ev.id] = { el:c, ev }; scrollDown();
         } else if (ev.type === "tool_end"){
           const c = chips[ev.id];
-          if (c){ const p = { ...c.ev, ...ev, pending:false }; const n = (p.question && p.ok) ? questionCard(p.question) : (p.demo && p.ok) ? demoCard(p.demo) : (p.name === "plan_init" && p.ok) ? planCardEl(p) : p.card ? cardEl(p.card) : QUIET.has(p.name) ? quietTag(p) : toolChip(p); c.el.replaceWith(n); c.el = n; }
+          if (c){ const p = { ...c.ev, ...ev, pending:false }; const n = (p.question && p.ok) ? questionCard(p.question) : (p.demo && p.ok) ? demoCard(p.demo) : (p.circuit && p.ok) ? circuitCard(p.circuit) : (p.name === "plan_init" && p.ok) ? planCardEl(p) : p.card ? cardEl(p.card) : QUIET.has(p.name) ? quietTag(p) : toolChip(p); c.el.replaceWith(n); c.el = n; }
           scrollDown();
         } else if (ev.type === "answered"){ const qc = document.querySelector(`.qcard[data-qid="${ev.qid}"]`);
           if (ev.exam){ if (qc){ const f = qc.querySelector(".qfoot"); f && f.insertAdjacentHTML("afterbegin", `<span class="examsaved">✓ saved, graded when you submit</span>`); } }
@@ -1557,6 +1565,7 @@ function renderPhone(st){
   $("#phForget").onclick = async () => { await fetch("/api/phone", { method:"DELETE" }); openPhone(); };
 }
 $("#phoneBtn").onclick = openPhone;
+$("#labBtn").onclick = () => openLab(null);
 $("#phoneClose").onclick = () => $("#phoneDlg").close();
 $("#lemClose").onclick = () => $("#lemDlg").close();
 
@@ -1924,6 +1933,42 @@ function buildPredict(q, body, A, locked){
     return { ans, label:`✍ predicted: ${t.trim().split("\n")[0].slice(0, 60)}${conf ? ` · confidence ${conf}/5` : ""}` }; };
 }
 function flashMsg(c, m){ const f = c.querySelector(".qfoot"); const s = document.createElement("span"); s.className = "muted"; s.textContent = m; f.prepend(s); setTimeout(() => s.remove(), 2200); }
+function circuitCard(d){
+  const c = document.createElement("div"); c.className = "democard circuitcard";
+  c.innerHTML = `<div class="dt"><span>🔌 ${esc(d.title)}</span><span><a href="#" class="muted openlab" style="font-size:12.5px">⤢ open in the lab</a></span></div>`;
+  const f = document.createElement("iframe"); f.src = d.url; f.style.height = (d.height || 470) + "px"; f.loading = "lazy"; f.title = d.title;
+  c.appendChild(f);
+  c.querySelector(".openlab").onclick = async (e) => { e.preventDefault(); let circ = null;
+    try { circ = f.contentWindow.CircuitLab.exportJSON(); } catch (err) { try { circ = await (await fetch(d.src)).json(); } catch (e2) {} }
+    openLab(circ); };
+  return c;
+}
+/* ---------------- 🔌 circuit lab overlay ---------------- */
+function openLab(circuit){
+  let ov = $("#labOv");
+  if (!ov){
+    ov = document.createElement("div"); ov.id = "labOv";
+    ov.innerHTML = `<div class="labhead"><b>🔌 Circuit lab</b><span class="muted" style="font-size:12.5px">draw a circuit, run it, then 💬 Ask the tutor to send it here</span><button class="btn" id="labClose">✕ Close</button></div><iframe id="labFrame" src="/circuit/"></iframe>`;
+    document.body.appendChild(ov);
+    $("#labClose").onclick = () => ov.classList.remove("on");
+  }
+  ov.classList.add("on");
+  if (circuit){
+    const fr = $("#labFrame"), push = () => fr.contentWindow.postMessage({ type:"uh-circuit-load", circuit }, location.origin);
+    if (fr.contentWindow && fr.contentWindow.CircuitLab) push(); else fr.addEventListener("load", () => setTimeout(push, 300), { once:true });
+  }
+}
+window.addEventListener("message", (ev) => {
+  if (ev.origin !== location.origin || !ev.data) return;
+  if (ev.data.type === "uh-circuit-open") openLab(ev.data.circuit);
+  if (ev.data.type === "uh-circuit-send"){
+    const c = ev.data.circuit || {}, report = ev.data.text + "\n\nCircuit file (for show_circuit):\n" + JSON.stringify(c);
+    addFiles([new File([report], `circuit - ${(c.title || "circuit").replace(/[^\w\- ]+/g, "_").slice(0, 40)}.txt`, { type:"text/plain" })]);
+    const ov = $("#labOv"); if (ov) ov.classList.remove("on");
+    setInput(`Here's my circuit “${c.title || "circuit"}”. `);
+  }
+});
+
 function demoCard(d){
   const c = document.createElement("div"); c.className = "democard";
   c.innerHTML = `<div class="dt"><span>🧪 ${esc(d.title)}</span><a href="${esc(d.url)}" target="_blank" rel="noopener" class="muted" style="font-size:12.5px">open full size ↗</a></div>`;

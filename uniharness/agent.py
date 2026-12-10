@@ -460,7 +460,7 @@ class Agent:
                     "input": None if (tool and tool.secret) else _preview(u["input"]),
                 }
                 r = self._run_tool(tool, u)
-                s.tool_meta[u["id"]] = {"summary": r.summary, "images": r.images, "card": r.card, "question": r.question, "demo": r.demo}
+                s.tool_meta[u["id"]] = {"summary": r.summary, "images": r.images, "card": r.card, "question": r.question, "demo": r.demo, "circuit": r.circuit}
                 results.append(
                     {
                         "type": "tool_result",
@@ -478,6 +478,7 @@ class Agent:
                     "card": r.card,
                     "question": r.question,
                     "demo": r.demo,
+                    "circuit": r.circuit,
                     "secret": bool(tool and tool.secret),
                 }
                 if r.state_changed:
@@ -632,6 +633,7 @@ class Agent:
                                 "summary": meta.get("summary", ""),
                                 "card": meta.get("card", ""),
                                 "demo": meta.get("demo"),
+                                "circuit": meta.get("circuit"),
                                 "question": self._public_question(meta.get("question")),
                                 "images": meta.get("images", []),
                             }

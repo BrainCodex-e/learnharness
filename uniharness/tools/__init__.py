@@ -22,6 +22,7 @@ class ToolResult:
     card: str = ""  # optional markdown card shown prominently in the chat (e.g. probe assessment)
     question: dict | None = None  # an interactive question card (public part only)
     demo: dict | None = None  # an interactive demo to embed
+    circuit: dict | None = None  # a circuit-lab card: {url, title, height}
     state_changed: bool = False  # plan/course/parking lot changed -> UI refresh
 
 

@@ -38,6 +38,6 @@ uniharness = "uniharness.__main__:main"
 packages = ["uniharness", "uniharness.tools"]
 
 [tool.setuptools.package-data]
-uniharness = ["skills/*.md", "prompts/*.md", "web/*.html", "web/vendor/*", "web/vendor/fonts/*", "web/vendor/mathlive/*", "web/vendor/mathlive/fonts/*"]
+uniharness = ["skills/*.md", "prompts/*.md", "web/*.html", "web/vendor/*", "web/vendor/fonts/*", "web/vendor/mathlive/*", "web/vendor/mathlive/fonts/*", "web/circuit/*"]
 [tool.pytest.ini_options]
 pythonpath = ["tests"]
