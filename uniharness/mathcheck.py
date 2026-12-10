@@ -139,7 +139,9 @@ class Q:
         name = dims_unit(self.d)
         if name in ("V", "A", "Ω", "W", "F", "H", "Hz", "s", "m", "N", "J", "C", "T", "Pa", "S", "Wb") and not isinstance(v, complex):
             for f, p in ENG:
-                if abs(v) >= f * 0.9999 or f == 1e-12:
+                if abs(v) < 1e-12 * 0.9999 or abs(v) >= 1e15:
+                    break  # beyond the prefixes: plain scientific notation below
+                if abs(v) >= f * 0.9999:
                     if name == "s" and p in ("k", "M", "G", "T"):
                         break
                     return f"{_fmt_num(v / f)} {p}{name}"
@@ -166,6 +168,7 @@ FUNCS = {
     "arccos": sp.acos, "arctan": sp.atan, "asin": sp.asin, "acos": sp.acos, "atan": sp.atan, "sinh": sp.sinh, "cosh": sp.cosh,
     "tanh": sp.tanh, "exp": sp.exp, "ln": sp.log, "log": lambda x: sp.log(x, 10), "sqrt": sp.sqrt, "abs": sp.Abs,
     "Re": sp.re, "Im": sp.im, "arg": sp.arg, "sinc": lambda x: sp.sin(x) / x,
+    "dB": lambda x: 20 * sp.log(sp.Abs(x), 10), "log10": lambda x: sp.log(x, 10), "log2": lambda x: sp.log(x, 2),
 }
 SKIP_CMDS = {"mleft", "mright", "prime", "differentialD", "left", "right", "displaystyle", "quad", "qquad", "big", "Big", "bigl", "bigr", "Bigl", "Bigr", "middle", "limits"}
 TEXT_CMDS = {"mathrm", "text", "mathit", "operatorname", "mathbf", "textrm", "mathsf", "boldsymbol", "vec", "hat", "bar", "overline"}
@@ -316,6 +319,8 @@ def tokenize(s: str, ctx: Ctx) -> list[Tok]:
             out.append(Tok("sqrt"))
         elif c == "°":
             out.append(Tok("deg"))
+        elif c == "⫽":
+            out.append(Tok("op", "||"))
         elif c in "+-*/^=!,":
             out.append(Tok("op", c))
         elif c in "([":
@@ -383,7 +388,11 @@ class _Parser:
         e = self.unary()
         while True:
             tok = self.peek()
-            if tok and tok.k == "op" and tok.v in "*/":
+            if tok and tok.k == "op" and tok.v == "||":  # parallel combination, binds like multiplication
+                self.take()
+                r = self.unary()
+                e = e * r / (e + r)
+            elif tok and tok.k == "op" and tok.v in "*/":
                 self.take()
                 r = self.unary()
                 e = e * r if tok.v == "*" else e / r

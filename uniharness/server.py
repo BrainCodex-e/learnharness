@@ -58,6 +58,33 @@ def create_app(cfg: Config, make_llm, make_brain=None, managed: bool = False) ->
         st = a._state_event()["state"]
         return {"state": st, "transcript": a.transcript()}
 
+    @app.post("/api/calc")
+    async def calc(request: Request):
+        import asyncio
+
+        from .calc import evaluate
+
+        body = await request.json()
+        return await asyncio.to_thread(evaluate, str(body.get("expr", ""))[:500], body.get("vars") or {})
+
+    @app.post("/api/calc/parts")
+    async def calc_parts(request: Request):
+        from .calc import color_code, evaluate, nearest
+
+        body = await request.json()
+        r = evaluate(str(body.get("value", "")))
+        if r.get("error"):
+            raise HTTPException(400, r["error"])
+        v = r["store"]["v"]
+        if isinstance(v, list) or v <= 0:
+            raise HTTPException(400, "give a positive value, e.g. 5.1k or 4321 Ω")
+        out = {"value": v, "unit": r.get("unit", "")}
+        for ser in ("E12", "E24", "E96"):
+            n = nearest(v, ser)
+            n["bands"] = color_code(n["nearest"], 5 if ser == "E96" else 4)
+            out[ser] = n
+        return out
+
     @app.get("/api/ping")
     def ping():
         return {"app": "uniharness", "data_dir": str(cfg.data_dir)}

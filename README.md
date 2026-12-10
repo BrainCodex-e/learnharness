@@ -116,6 +116,14 @@ The planning rules live in `uniharness/prompts/base.md` ("The plan"), and the mo
 - **Side questions.** Use 💬 **Aside**, or select any text in the lesson and click *Ask aside*. You get a quick answer in a side panel, and the lesson's flow and plan stay as they were.
 - **Dictation.** The 🎤 button sits on the composer and on every reasoning box. **EN/HE** switches the language. This needs Chrome or Edge; the button hides itself when the browser has no speech recognition.
 - **Drawing pad.** 🖊 opens a canvas for circuits, diagrams and handwritten math, with pens, colours, an eraser and undo (Ctrl+Z). The sketch is attached to your next message as an image. **Optics stamps** let you sketch a setup in seconds: an optical axis, object/image arrows, rays (Shift for horizontal), dashed virtual rays, converging/diverging lenses, concave/convex/plane mirrors, stops, screens and labelled points (F, F′, C). Stamps snap onto the axis.
+- **🧮 Engineering calculator** (top bar). Type like you would on paper; units are tracked and checked:
+  - `10 kΩ * 2 mA` → `20 V`, `12 V * 12 V / 8 Ω in W` → `18 W`, `c / 2.4 GHz in cm`, and `5 V + 2 A` gives an error (a voltage plus a current).
+  - SPICE suffixes `4.7k 10n 2.2u 1meg`. Milli needs a unit (`5 mA`), since a bare `m` means metres.
+  - `R1 = 4.7k` stores a variable (chips under the history), `ans` is the last result, and `R1 || 10k` is a parallel combination.
+  - Complex with `j`: `1/(j 2 pi f C)`, `(3+4j) in polar` → `5 ∠ 53.13°`, plus `abs()`, `arg()`, `Re()`, `Im()`.
+  - `dB()`, `log10`, `ln`, trig with `deg`. Constants: `c q k_B eps0 mu0 h g N_A V_T`.
+  - Live preview as you type, ↑/↓ for history, and **→ chat** drops a result into your message. A keypad of units and functions covers mouse use.
+  - **🎨 Parts tab:** the nearest E12/E24/E96 value (with error and the neighbours) and the resistor colour bands.
 - **🔌 Circuit lab.** A circuit simulator that works like Falstad/CircuitJS, built in (works offline). Open it from **🔌** in the top bar, or get a live circuit from the tutor right in the chat.
   - **Draw:** pick a part (or press its key) and drag on the grid. Parts: wires `W`, resistors `R`, capacitors `C`, inductors `L`, DC sources `B`, AC/signal sources `A` (sine, square, triangle), current sources `I`, ground `G`, switches `S`, diodes `D`, LEDs `E`, NPN/PNP `N`/`P`, N/P-MOSFETs `M`/`K`, op-amps `O`, voltmeters `U`. `R` rotates, Del deletes, Ctrl+Z undoes, double-click edits a value (`4.7k`, `10u`, `1meg`), and the wheel zooms.
   - **Run** (Space): real-time transient simulation with **moving current dots** and **voltage colours** (green +, red −). Hover anything for V, I and P; click a switch to flip it; LEDs glow with their current.

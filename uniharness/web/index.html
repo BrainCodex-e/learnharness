@@ -237,6 +237,38 @@ math-field.mfield:focus-within{border-color:var(--accent);outline:none}
 .democard iframe{width:100%;border:0;background:#fff;display:block;resize:vertical}
 .micbtn.on{color:var(--bad);animation:brainpulse 1.2s infinite}
 
+/* ---------- engineering calculator ---------- */
+#calcPanel{position:fixed;right:18px;bottom:18px;width:min(440px,94vw);max-height:78vh;display:none;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 14px 44px rgba(0,0,0,.2);z-index:35}
+body.calcopen #calcPanel{display:flex}
+#calcPanel .ch{display:flex;justify-content:space-between;align-items:center;padding:7px 10px;border-bottom:1px solid var(--line)}
+.ctabs{display:flex;gap:4px}
+.ctabs button{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:3px 10px;font-size:13px;color:var(--ink)}
+.ctabs button.sel{background:var(--accent);border-color:var(--accent);color:#fff}
+#calcPanel .cbody[hidden]{display:none}
+#calcPanel .cbody{padding:8px 10px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;min-height:0}
+#calcHist{display:flex;flex-direction:column;gap:4px;max-height:34vh;overflow-y:auto}
+.chi{border:1px solid var(--line);border-radius:9px;padding:5px 8px;cursor:pointer;background:var(--bg)}
+.chi:hover{border-color:var(--accent)}
+.chi .ce{font-family:var(--mono);font-size:12.5px;color:var(--muted);display:flex;justify-content:space-between;gap:6px}
+.chi .cr{font-size:16px;font-weight:600;font-variant-numeric:tabular-nums}
+.chi .cs{font-size:11.5px;color:var(--faint)}
+.chi .cacts{display:none;gap:4px}.chi:hover .cacts{display:flex}
+.chi .cacts button{border:1px solid var(--line);background:var(--panel);border-radius:6px;font-size:11px;padding:0 5px;color:var(--ink)}
+.chi.err .cr{color:var(--bad);font-size:13px;font-weight:500}
+#calcVars{display:flex;flex-wrap:wrap;gap:4px}
+#calcVars span{border:1px solid var(--line);border-radius:999px;padding:1px 8px;font-size:12px;cursor:pointer;font-family:var(--mono)}
+#calcVars span b{margin-left:4px;color:var(--faint);font-weight:400}
+.cin input{width:100%;font-family:var(--mono);font-size:15px;border:1.5px solid var(--accent);border-radius:10px;padding:8px 10px;background:var(--bg);color:var(--ink)}
+#calcLive{min-height:22px;font-size:13px;padding:3px 2px;display:flex;justify-content:space-between;gap:8px;align-items:center}
+#calcLive .lr{font-weight:600;font-variant-numeric:tabular-nums}
+.ckeys{display:grid;grid-template-columns:repeat(8,1fr);gap:4px}
+.ckeys button{border:1px solid var(--line);background:var(--bg);border-radius:7px;height:30px;font-size:13px;color:var(--ink);cursor:pointer;padding:0}
+.ckeys button:hover{border-color:var(--accent)}
+.ckeys button.u{color:var(--accent);font-weight:600}
+.band{display:inline-block;width:14px;height:34px;border-radius:3px;margin-right:3px;border:1px solid rgba(0,0,0,.25);vertical-align:middle}
+.resbody{display:inline-flex;align-items:center;background:#e8d5b0;border-radius:10px;padding:4px 10px;margin:4px 0}
+.ser{border:1px solid var(--line);border-radius:10px;padding:7px 9px;margin:5px 0}
+
 /* ---------- upcoming, Lemida, exam ---------- */
 .upcoming{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px}
 .upcoming li{border:1px solid var(--line);border-radius:9px;padding:6px 8px;cursor:pointer;font-size:13px;background:var(--panel)}
@@ -460,6 +492,7 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-
       <span class="badge course" id="courseBadge" hidden></span>
       <span class="badge probe" id="probeBadge" hidden>🔍 measuring what you know</span>
       <button class="badge" id="modeBadge" hidden title="Click to leave this mode"></button>
+      <button class="btn" id="calcBtn" title="Engineering calculator (units, ||, complex, conversions)">🧮</button>
       <button class="btn" id="labBtn" title="Circuit lab: draw and simulate circuits">🔌</button>
       <button class="btn" id="phoneBtn" title="Phone buddy: reviews, deadlines and questions in Telegram">📱</button>
       <button class="btn" id="fcBtn" title="Flashcards due for review">🃏 <span id="fcCount">0</span></button>
@@ -514,6 +547,20 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-
 <div class="drop" id="drop">Drop files to attach</div>
 
 <div id="examBar" hidden><span id="examTitle">📝 Mock exam</span><b id="examLeft">--:--</b><span class="muted" id="examInfo"></span><button class="btn primary" id="examSubmit">Submit exam</button></div>
+
+<div id="calcPanel">
+  <div class="ch"><span class="ctabs"><button data-ct="calc" class="sel">🧮 Calculator</button><button data-ct="parts">🎨 Parts</button></span><button class="iconbtn" id="calcClose">✕</button></div>
+  <div class="cbody" id="calcBody">
+    <div id="calcHist"></div>
+    <div id="calcVars"></div>
+    <div class="cin"><input id="calcIn" spellcheck="false" autocomplete="off" placeholder="10 kΩ * 2 mA   ·   R1 = 4.7k   ·   R1 || 10k in kΩ"><div id="calcLive"></div></div>
+    <div class="ckeys" id="calcKeys"></div>
+  </div>
+  <div class="cbody" id="partsBody" hidden>
+    <div class="lemform"><input id="partIn" placeholder="any value: 5k, 4321 Ω, 3.3 nF…"><div class="muted" style="font-size:12.5px">nearest standard values and resistor colour bands</div></div>
+    <div id="partsOut"></div>
+  </div>
+</div>
 
 <dialog id="phoneDlg">
   <div style="display:flex;justify-content:space-between;align-items:center"><b>📱 Phone buddy</b><span class="muted" id="phoneState"></span></div>
@@ -1566,6 +1613,89 @@ function renderPhone(st){
 }
 $("#phoneBtn").onclick = openPhone;
 $("#labBtn").onclick = () => openLab(null);
+
+/* ---------------- 🧮 engineering calculator ---------------- */
+const CALC = { hist: [], vars: {}, idx: -1 };
+try { CALC.hist = JSON.parse(localStorage.getItem("uh_calc_hist") || "[]"); CALC.vars = JSON.parse(localStorage.getItem("uh_calc_vars") || "{}"); } catch (e) {}
+const calcSave = () => { try { localStorage.setItem("uh_calc_hist", JSON.stringify(CALC.hist.slice(-60))); localStorage.setItem("uh_calc_vars", JSON.stringify(CALC.vars)); } catch (e) {} };
+const KEYS = [["(", "("], [")", ")"], ["^", "^"], ["√", "sqrt("], ["π", "pi"], ["j", "j"], ["‖", " || "], ["→", " in "],
+  ["sin", "sin("], ["cos", "cos("], ["tan", "tan("], ["ln", "ln("], ["log", "log10("], ["dB", "dB("], ["|x|", "abs("], ["∠", "arg("],
+  ["Ω", " Ω", 1], ["kΩ", " kΩ", 1], ["V", " V", 1], ["mA", " mA", 1], ["µF", " uF", 1], ["nF", " nF", 1], ["mH", " mH", 1], ["Hz", " Hz", 1],
+  ["k", "k", 1], ["M", "M", 1], ["m", "m", 1], ["u", "u", 1], ["n", "n", 1], ["p", "p", 1], ["W", " W", 1], ["s", " s", 1]];
+function calcRender(){
+  $("#calcHist").innerHTML = CALC.hist.length ? CALC.hist.map((h, i) => `<div class="chi ${h.error ? "err" : ""}" data-i="${i}">
+      <div class="ce"><span>${esc(h.expr)}</span><span class="cacts">${h.error ? "" : `<button data-act="chat" title="put into your message">→ chat</button><button data-act="copy">copy</button>`}</span></div>
+      <div class="cr">${h.error ? "⚠ " + esc(h.error) : (h.assigned ? `${esc(h.assigned)} = ` : "") + esc(h.value)}</div>
+      ${!h.error && (h.si !== h.value || h.polar) ? `<div class="cs">${esc(h.si)}${h.polar && !String(h.value).includes("∠") ? " · " + esc(h.polar) : ""}</div>` : ""}</div>`).join("")
+    : `<div class="muted" style="font-size:12.5px;line-height:1.5">Units work everywhere: <code>10 kΩ * 2 mA</code>, <code>c / 2.4 GHz in cm</code>.<br>SPICE suffixes: <code>4.7k</code>, <code>10n</code>, <code>2.2u</code> (milli needs a unit: <code>5 mA</code>).<br><code>R1 = 4.7k</code> stores; <code>R1 || 10k</code> is parallel; <code>(3+4j) in polar</code>; <code>dB(0.5)</code>.<br>Constants: c, q, k_B, eps0, mu0, h, g, V_T.</div>`;
+  $("#calcHist").scrollTop = 1e9;
+  $("#calcVars").innerHTML = Object.entries(CALC.vars).filter(([k]) => k !== "ans").map(([k, v]) => `<span data-v="${esc(k)}" title="click to insert">${esc(k.replace(/_(\d+)$/, "$1"))}<b>= ${esc(v.show)}</b> <b data-rm="${esc(k)}">✕</b></span>`).join("");
+  $("#calcHist").querySelectorAll(".chi").forEach(el => el.onclick = (ev) => {
+    const h = CALC.hist[+el.dataset.i], act = ev.target.dataset && ev.target.dataset.act;
+    if (act === "copy"){ navigator.clipboard && navigator.clipboard.writeText(h.value); return; }
+    if (act === "chat"){ const t = $("#input"); t.value = (t.value ? t.value.replace(/\s*$/, " ") : "") + `${h.expr} = ${h.value}`; autosize(); updateMathPreview(); return; }
+    $("#calcIn").value = h.expr; $("#calcIn").focus(); calcLive();
+  });
+  $("#calcVars").querySelectorAll("[data-v]").forEach(el => el.onclick = (ev) => {
+    if (ev.target.dataset.rm){ delete CALC.vars[ev.target.dataset.rm]; calcSave(); return calcRender(); }
+    calcInsert(el.dataset.v.replace(/_(\d+)$/, "$1"));
+  });
+}
+function calcInsert(t){ const i = $("#calcIn"); i.setRangeText(t, i.selectionStart, i.selectionEnd, "end"); i.focus(); calcLive(); }
+const varsPayload = () => Object.fromEntries(Object.entries(CALC.vars).map(([k, v]) => [k, { v: v.v, d: v.d }]));
+let calcT = null;
+function calcLive(){
+  clearTimeout(calcT);
+  calcT = setTimeout(async () => {
+    const e = $("#calcIn").value.trim(); if (!e){ $("#calcLive").innerHTML = ""; return; }
+    const r = await (await fetch("/api/calc", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ expr: e, vars: varsPayload() }) })).json();
+    $("#calcLive").innerHTML = r.error ? `<span class="muted">${esc(r.error)}</span>` : `<span>${r.latex ? tex(r.latex) : ""}</span><span class="lr">= ${esc(r.value)}</span>`;
+  }, 220);
+}
+async function calcRun(){
+  const e = $("#calcIn").value.trim(); if (!e) return;
+  const r = await (await fetch("/api/calc", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ expr: e, vars: varsPayload() }) })).json();
+  CALC.hist.push({ expr: e, ...r });
+  if (!r.error){
+    CALC.vars.ans = { ...r.store, show: r.value };
+    if (r.assigned) CALC.vars[r.assigned] = { ...r.store, show: r.value };
+    $("#calcIn").value = "";
+  }
+  CALC.idx = -1; calcSave(); calcRender(); $("#calcLive").innerHTML = "";
+}
+$("#calcIn").addEventListener("input", calcLive);
+$("#calcIn").addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter"){ ev.preventDefault(); calcRun(); }
+  if (ev.key === "ArrowUp" || ev.key === "ArrowDown"){
+    const n = CALC.hist.length; if (!n) return; ev.preventDefault();
+    CALC.idx = ev.key === "ArrowUp" ? (CALC.idx < 0 ? n - 1 : Math.max(0, CALC.idx - 1)) : (CALC.idx < 0 ? -1 : CALC.idx + 1);
+    if (CALC.idx >= n) CALC.idx = -1;
+    $("#calcIn").value = CALC.idx < 0 ? "" : CALC.hist[CALC.idx].expr; calcLive();
+  }
+  if (ev.key === "Escape") document.body.classList.remove("calcopen");
+});
+$("#calcKeys").innerHTML = KEYS.map(([l, t, u]) => `<button class="${u ? "u" : ""}" data-t="${esc(t)}">${esc(l)}</button>`).join("");
+$("#calcKeys").querySelectorAll("button").forEach(b => { b.onmousedown = (e) => e.preventDefault(); b.onclick = () => calcInsert(b.dataset.t); });
+$("#calcBtn").onclick = () => { document.body.classList.toggle("calcopen"); calcRender(); setTimeout(() => $("#calcIn").focus(), 30); };
+$("#calcClose").onclick = () => document.body.classList.remove("calcopen");
+document.querySelectorAll("#calcPanel [data-ct]").forEach(b => b.onclick = () => {
+  document.querySelectorAll("#calcPanel [data-ct]").forEach(x => x.classList.toggle("sel", x === b));
+  $("#calcBody").hidden = b.dataset.ct !== "calc"; $("#partsBody").hidden = b.dataset.ct !== "parts";
+  (b.dataset.ct === "calc" ? $("#calcIn") : $("#partIn")).focus();
+});
+const BANDC = { black:"#111", brown:"#7c3f12", red:"#dc2626", orange:"#f97316", yellow:"#facc15", green:"#16a34a", blue:"#2563eb", violet:"#7c3aed", grey:"#9ca3af", white:"#f8fafc", gold:"#c8a02c", silver:"#c0c0c0" };
+let partT = null;
+$("#partIn").addEventListener("input", () => { clearTimeout(partT); partT = setTimeout(async () => {
+  const v = $("#partIn").value.trim(); if (!v) return $("#partsOut").innerHTML = "";
+  const r = await fetch("/api/calc/parts", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ value: v }) });
+  const d = await r.json(); if (!r.ok) return $("#partsOut").innerHTML = `<div class="muted">${esc(d.detail || "?")}</div>`;
+  const u = d.unit || "Ω", f = (x) => { const P = [[1e9, "G"], [1e6, "M"], [1e3, "k"], [1, ""], [1e-3, "m"], [1e-6, "µ"], [1e-9, "n"], [1e-12, "p"]]; for (const [m, p] of P) if (Math.abs(x) >= m * 0.9999) return `${+(x / m).toPrecision(3)} ${p}${u}`; return x.toExponential(2) + " " + u; };
+  $("#partsOut").innerHTML = ["E12", "E24", "E96"].map(s => { const n = d[s];
+    return `<div class="ser"><div style="display:flex;justify-content:space-between"><b>${s}</b><span class="muted" style="font-size:12px">${{ E12: "±10%", E24: "±5%", E96: "±1%" }[s]}</span></div>
+      <div>nearest <b>${f(n.nearest)}</b> <span class="muted">(${n.error_pct >= 0 ? "+" : ""}${n.error_pct.toFixed(1)}%)</span> · below ${f(n.below)} · above ${f(n.above)}</div>
+      ${u === "Ω" ? `<div class="resbody">${n.bands.map(c => `<span class="band" style="background:${BANDC[c]}" title="${c}"></span>`).join("")}<span class="band" style="background:${s === "E96" ? BANDC.brown : s === "E24" ? BANDC.gold : BANDC.silver};margin-left:10px" title="tolerance"></span></div>
+        <div class="muted" style="font-size:12px">${n.bands.join(" · ")}</div>` : ""}</div>`; }).join("");
+}, 250); });
 $("#phoneClose").onclick = () => $("#phoneDlg").close();
 $("#lemClose").onclick = () => $("#lemDlg").close();
 
