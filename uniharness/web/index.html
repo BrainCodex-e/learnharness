@@ -231,6 +231,27 @@ math-field.mfield:focus-within{border-color:var(--accent);outline:none}
 .democard iframe{width:100%;border:0;background:#fff;display:block;resize:vertical}
 .micbtn.on{color:var(--bad);animation:brainpulse 1.2s infinite}
 
+/* ---------- equation editor ---------- */
+#eqDlg{width:min(760px,96vw)}
+.eqtabs{display:flex;gap:4px;margin:10px 0 6px;flex-wrap:wrap}
+.eqtabs button{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:3px 10px;font-size:13px;color:var(--ink)}
+.eqtabs button.sel{background:var(--accent);border-color:var(--accent);color:#fff}
+.eqpal{display:flex;flex-wrap:wrap;gap:4px;min-height:40px}
+.eqpal button,.mpal button{border:1px solid var(--line);background:var(--panel);border-radius:8px;min-width:38px;height:36px;padding:0 7px;font-size:14px;color:var(--ink);cursor:pointer}
+.eqpal button:hover,.mpal button:hover{border-color:var(--accent);background:var(--accent-soft)}
+.eqfieldwrap{margin:10px 0}
+.eqfieldwrap math-field,.eqfieldwrap input{width:100%;min-height:64px;font-size:24px;border:1.5px solid var(--accent);border-radius:12px;padding:8px 12px;box-sizing:border-box;background:var(--panel);color:var(--ink)}
+.mathpreview{padding:6px 12px 0;font-size:15px;color:var(--ink);max-height:120px;overflow:auto;border-bottom:1px dashed var(--line);margin-bottom:4px}
+.mathpreview p{margin:2px 0}
+.mathpreview .pl{font-size:11px;color:var(--faint);text-transform:uppercase;letter-spacing:.05em}
+.eqbtn{font-size:17px;font-weight:600}
+.eqmini{font-size:14px;font-weight:600;padding:0 4px}
+.mpal{display:flex;flex-wrap:wrap;gap:3px;margin:2px 0 8px}
+.mpal button{min-width:32px;height:30px;font-size:13px}
+.msg.user .katex{font-size:1.05em}
+.msg.user.md p{margin:0}
+#title .katex,#hist .katex{font-size:1em}
+
 /* ---------- side questions, drawing, flashcards ---------- */
 #sidePanel{position:fixed;right:18px;bottom:96px;width:min(380px,92vw);max-height:60vh;display:none;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 40px rgba(0,0,0,.18);z-index:30}
 body.sideopen #sidePanel{display:flex}
@@ -416,9 +437,10 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-
       <div class="cbox">
         <div class="menu" id="menu"></div>
         <div class="atts" id="atts"></div>
+        <div id="mathPreview" class="mathpreview" hidden></div>
         <textarea id="input" rows="1" placeholder="Ask anything, or type / for modes…  (drop or paste photos & PDFs)"></textarea>
         <div class="crow">
-          <span><button class="iconbtn" id="attachBtn" title="Attach photo / PDF">📎</button><button class="iconbtn" id="drawBtn" title="Draw a sketch, circuit or diagram">🖊</button><button class="iconbtn micbtn" id="micBtn" title="Dictate (click to start/stop)">🎤</button><button class="iconbtn" id="langBtn" title="Dictation language" style="font-size:12px">EN</button><input type="file" id="fileInput" multiple hidden accept="image/*,.pdf,.txt,.md,.py,.m,.csv,.tex"></span>
+          <span><button class="iconbtn" id="attachBtn" title="Attach photo / PDF">📎</button><button class="iconbtn eqbtn" id="eqBtn" title="Insert an equation (Ctrl+M or Alt+=)">∑</button><button class="iconbtn" id="drawBtn" title="Draw a sketch, circuit or diagram">🖊</button><button class="iconbtn micbtn" id="micBtn" title="Dictate (click to start/stop)">🎤</button><button class="iconbtn" id="langBtn" title="Dictation language" style="font-size:12px">EN</button><input type="file" id="fileInput" multiple hidden accept="image/*,.pdf,.txt,.md,.py,.m,.csv,.tex"></span>
           <span class="hint" id="hint">Enter to send · Shift+Enter new line</span>
           <button class="send" id="sendBtn">Send</button>
         </div>
@@ -455,6 +477,15 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-
   <div id="sideList"></div>
   <div class="sin"><input id="sideInput" placeholder="Quick question… (doesn't derail the lesson)"><button class="btn primary" id="sideSend">Ask</button></div></div>
 <button class="btn" id="askAside">💬 Ask aside</button>
+
+<dialog id="eqDlg">
+  <div style="display:flex;justify-content:space-between;align-items:center"><b>∑ Equation</b><span class="muted" style="font-size:12.5px">type naturally: <b>/</b> fraction · <b>^</b> power · <b>_</b> subscript · <b>sqrt</b> · <b>pi</b>, <b>omega</b>… · <b>&lt;=</b> ≤ · <b>-&gt;</b> →</span></div>
+  <div class="eqtabs" id="eqTabs"></div>
+  <div class="eqpal" id="eqPal"></div>
+  <div class="eqfieldwrap" id="eqFieldWrap"></div>
+  <div class="row"><label class="muted" style="margin-right:auto;font-size:13px"><input type="checkbox" id="eqDisplay"> on its own line (display)</label>
+    <button class="btn" id="eqCancel">Cancel</button><button class="btn primary" id="eqInsert">Insert ⏎</button></div>
+</dialog>
 
 <dialog id="drawDlg">
   <b>Sketch</b> <span class="muted">· circuits, optics setups, diagrams, handwritten math. Attached to your next message as an image.</span>
@@ -553,6 +584,12 @@ function userBubble(text, nAtt){
   const d = document.createElement("div");
   d.className = "msg user" + (text.startsWith("/") || text.startsWith("[Switched to") ? " cmd" : "");
   if (/^\[Answer to q\d+\]/.test(text) && text.includes("\n")) text = text.split("\n")[0].replace(/:\s*$/, "") + " …";
+  if (/\$[^$]+\$|\\\(|\\\[/.test(text) && !text.startsWith("/")){  // your own math renders as math
+    const d0 = document.createElement("div"); d0.className = "msg user md";
+    d0.innerHTML = renderMd(text.replace(/^\[Answer to (q\d+)\]\s*/, "✍ "));
+    if (nAtt){ const a = document.createElement("div"); a.className = "att"; a.textContent = `📎 ${nAtt} attachment${nAtt>1?"s":""}`; d0.appendChild(a); }
+    $("#thread").appendChild(d0); return d0;
+  }
   d.textContent = text.replace(/^\[Switched to ([\w-]+) mode\]\s*(Start this mode:.*)?/, "→ $1 mode ").replace(/^\[Answer to (q\d+)\]\s*/, "✍ ");
   if (nAtt) { const a = document.createElement("div"); a.className = "att"; a.textContent = `📎 ${nAtt} attachment${nAtt>1?"s":""}`; d.appendChild(a); }
   $("#thread").appendChild(d);
@@ -639,7 +676,7 @@ function emptyState(){
 function applyState(st){
   state.st = st;
   state.focusBase = st.focus_minutes; state.focusAt = Date.now();
-  $("#title").textContent = st.title || "UniHarness";
+  $("#title").innerHTML = mathTitle(st.title || "UniHarness");
   const course = (st.courses || []).find(c => c.slug === st.course);
   $("#courseBadge").hidden = !course; if (course) $("#courseBadge").textContent = course.name;
   $("#modeBadge").hidden = !st.skill; if (st.skill) $("#modeBadge").textContent = st.skill + " ✕";
@@ -708,7 +745,7 @@ setInterval(tickTimer, 20000);
 async function loadHistory(){
   const list = await (await fetch("/api/sessions")).json();
   $("#hist").innerHTML = list.slice(0, 25).map(s =>
-    `<li data-id="${s.id}" class="${s.id === state.sid ? "cur" : ""}" title="${esc(s.title)}">${s.ended ? "" : "• "}${esc(s.title)}</li>`).join("");
+    `<li data-id="${s.id}" class="${s.id === state.sid ? "cur" : ""}" title="${esc(s.title)}">${s.ended ? "" : "• "}${mathTitle(s.title)}</li>`).join("");
   document.querySelectorAll("#hist li").forEach(li => li.onclick = () => openSession(li.dataset.id));
 }
 async function loadSkills(){
@@ -747,7 +784,7 @@ async function send(textOverride, opts = {}){
   const files = textOverride != null ? [] : state.files;
   if (!text && !files.length && !opts.answer) return;
   state.busy = true; userScrolled = false; $("#sendBtn").disabled = true; hideMenu();
-  if (textOverride == null){ $("#input").value = ""; autosize(); }
+  if (textOverride == null){ $("#input").value = ""; autosize(); updateMathPreview(); }
   state.files = []; renderAtts();
   const empty = $("#thread .empty"); if (empty) empty.remove();
   userBubble(opts.label || text, files.length);
@@ -1257,10 +1294,10 @@ function questionCard(q){
   const head = q.kind === "code" ? "💻 Coding question" : (ROLE[q.role] || "Question");
   let html = `<div class="qhead">${head}</div><div class="qprompt md">${renderMd(q.prompt)}</div>`;
   if (q.kind === "choice") html += `<div class="qopts">${q.options.map(o => `<button class="qopt" data-id="${esc(o.id)}"><b>${esc(o.id)}</b><span class="md">${renderMd(o.text).replace(/^<p>|<\/p>\s*$/g, "")}</span></button>`).join("")}</div>`;
-  if (q.kind === "free") html += `<textarea class="qtext" rows="3" placeholder="Your answer…">${esc(A.text || "")}</textarea>`;
+  if (q.kind === "free") html += `<div class="qlabel"><span></span><button class="iconbtn eqmini" data-for="qtext" title="Insert an equation (Ctrl+M)">∑</button></div><textarea class="qtext" rows="3" placeholder="Your answer… (∑ or Ctrl+M for equations)">${esc(A.text || "")}</textarea>`;
   if (q.kind === "number") html += `<div style="display:flex;gap:8px;align-items:center"><input type="text" inputmode="decimal" class="qnum" placeholder="number" value="${esc(A.number ?? "")}" style="max-width:220px"><span class="muted">${esc(q.unit || "")}</span></div>`;
   if (q.kind === "code") html += `<textarea class="code qcode" spellcheck="false">${esc(A.code ?? q.starter ?? "")}</textarea><div class="qrun" hidden></div>`;
-  if (q.thinking && q.kind !== "code") html += `<div class="qlabel"><span>Your reasoning <span class="muted">(messy is fine: this is what I learn the most from)</span></span><button class="iconbtn micbtn qmic" title="Dictate">🎤</button></div><textarea class="qthink" rows="3" placeholder="Why do you think so? What were you unsure about?">${esc(A.thinking || "")}</textarea>`;
+  if (q.thinking && q.kind !== "code") html += `<div class="qlabel"><span>Your reasoning <span class="muted">(messy is fine: this is what I learn the most from)</span></span><span><button class="iconbtn eqmini" title="Insert an equation (Ctrl+M)">∑</button><button class="iconbtn micbtn qmic" title="Dictate">🎤</button></span></div><textarea class="qthink" rows="3" placeholder="Why do you think so? What were you unsure about?">${esc(A.thinking || "")}</textarea>`;
   if (q.confidence && q.kind !== "code") html += `<div class="qlabel">How sure are you?</div><div class="qconf">${[1,2,3,4,5].map(n => `<button data-c="${n}" class="${conf == n ? "sel" : ""}">${n}${n === 1 ? " · guess" : n === 5 ? " · certain" : ""}</button>`).join("")}</div>`;
   const verdict = q.verdict ? `<span class="qverdict" style="color:${q.verdict === "correct" ? "var(--good)" : "var(--bad)"}">${q.verdict === "correct" ? "✓ correct" : "✗ not quite"}</span>` : "";
   html += `<div class="qfoot">${verdict}${q.kind === "code" ? `<button class="btn qrunbtn">▶ Run tests</button>` : ""}<button class="btn primary qsend" ${q.answer ? "disabled" : ""}>${q.answer ? "Answered" : "Submit"}</button></div>`;
@@ -1273,6 +1310,7 @@ function questionCard(q){
     opts.forEach(o => o.onclick = () => { sel = o.dataset.id; paint(); });
     c.querySelectorAll(".qconf button").forEach(b => b.onclick = () => { conf = +b.dataset.c; c.querySelectorAll(".qconf button").forEach(x => x.classList.toggle("sel", x === b)); });
     const mic = c.querySelector(".qmic"); if (mic) attachDictation(mic, c.querySelector(".qthink"));
+    c.querySelectorAll(".eqmini").forEach(b => b.onclick = e => { e.preventDefault(); openEq(c.querySelector(b.dataset.for === "qtext" ? ".qtext" : ".qthink")); });
     const code = c.querySelector(".qcode");
     if (code) code.addEventListener("keydown", e => { if (e.key === "Tab"){ e.preventDefault(); const st = code.selectionStart; code.setRangeText("    ", st, code.selectionEnd, "end"); } });
     let lastRun = null;
@@ -1299,6 +1337,88 @@ function questionCard(q){
   } else c.querySelectorAll("textarea,input,.qopt,.qconf button").forEach(x => x.disabled = true);
   return c;
 }
+function mathTitle(t){  // titles with $…$ show the math, not the LaTeX
+  return esc(t).replace(/\$([^$]+)\$?/g, (m, b) => { try { return katex.renderToString(b.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">"), { throwOnError:false }); } catch (e) { return m; } });
+}
+/* ---------------- equation editor (chat, reasoning boxes, anywhere you type) ---------------- */
+const EQ_TABS = {
+  "Basics": [["\\frac{a}{b}","\\frac{#@}{#?}"],["x^{n}","#@^{#?}"],["x_{i}","#@_{#?}"],["\\sqrt{x}","\\sqrt{#0}"],["\\sqrt[n]{x}","\\sqrt[#?]{#0}"],["\\left(\\,\\right)","\\left(#0\\right)"],["|x|","\\left|#0\\right|"],["\\cdot","\\cdot"],["\\times","\\times"],["\\pm","\\pm"],["=","="],["\\ne","\\ne"],["\\approx","\\approx"],["\\le","\\le"],["\\ge","\\ge"],["\\infty","\\infty"],["^{\\circ}","^{\\circ}"],["\\angle","\\angle"],["e^{x}","e^{#?}"],["\\log","\\log_{10}\\left(#0\\right)"],["\\ln","\\ln\\left(#0\\right)"]],
+  "Greek": ["alpha","beta","gamma","delta","epsilon","zeta","eta","theta","lambda","mu","nu","xi","pi","rho","sigma","tau","phi","chi","psi","omega","Gamma","Delta","Theta","Lambda","Sigma","Phi","Psi","Omega"].map(g => ["\\" + g, "\\" + g]),
+  "Calculus": [["\\frac{d}{dx}","\\frac{d}{d#?}"],["\\frac{dy}{dx}","\\frac{d#?}{d#?}"],["\\frac{\\partial}{\\partial x}","\\frac{\\partial #?}{\\partial #?}"],["\\int","\\int #0\\,d#?"],["\\int_a^b","\\int_{#?}^{#?} #0\\,d#?"],["\\oint","\\oint #0\\,d#?"],["\\sum","\\sum_{#?}^{#?}"],["\\prod","\\prod_{#?}^{#?}"],["\\lim","\\lim_{#?\\to #?}"],["\\dot{x}","\\dot{#0}"],["\\ddot{x}","\\ddot{#0}"],["\\nabla","\\nabla"],["\\to","\\to"],["\\Rightarrow","\\Rightarrow"],["\\Leftrightarrow","\\Leftrightarrow"]],
+  "EE / signals": [["j\\omega","j\\omega"],["e^{j\\omega t}","e^{j\\omega t}"],["\\angle\\theta","\\angle #?"],["\\overline{x}","\\overline{#0}"],["x^{*}","#@^{*}"],["\\Re","\\operatorname{Re}\\left(#0\\right)"],["\\Im","\\operatorname{Im}\\left(#0\\right)"],["H(s)","H\\left(s\\right)"],["X(e^{j\\omega})","X\\left(e^{j\\omega}\\right)"],["\\mathcal{F}","\\mathcal{F}\\left\\{#0\\right\\}"],["\\mathcal{L}","\\mathcal{L}\\left\\{#0\\right\\}"],["\\ast","\\ast"],["\\delta(t)","\\delta\\left(t\\right)"],["u(t)","u\\left(t\\right)"],["\\parallel","\\parallel"],["\\Omega","\\Omega"],["\\mu","\\mu"]],
+  "Vectors & matrices": [["\\vec{v}","\\vec{#0}"],["\\hat{x}","\\hat{#0}"],["\\mathbf{A}","\\mathbf{#0}"],["\\cdot","\\cdot"],["\\times","\\times"],["\\|v\\|","\\left\\|#0\\right\\|"],["\\begin{pmatrix}a&b\\\\c&d\\end{pmatrix}","\\begin{pmatrix}#?&#?\\\\#?&#?\\end{pmatrix}"],["\\begin{pmatrix}a\\\\b\\end{pmatrix}","\\begin{pmatrix}#?\\\\#?\\end{pmatrix}"],["A^{T}","#@^{T}"],["A^{-1}","#@^{-1}"],["\\det","\\det\\left(#0\\right)"]],
+  "Logic & sets": [["\\in","\\in"],["\\notin","\\notin"],["\\subset","\\subset"],["\\cup","\\cup"],["\\cap","\\cap"],["\\forall","\\forall"],["\\exists","\\exists"],["\\mathbb{R}","\\mathbb{R}"],["\\mathbb{C}","\\mathbb{C}"],["\\mathbb{Z}","\\mathbb{Z}"],["\\land","\\land"],["\\lor","\\lor"],["\\neg","\\neg"]],
+};
+const EQ = { target:null, range:null, tab:"Basics", field:null };
+function eqPalette(container, insertFn, tabs){
+  container.innerHTML = "";
+  for (const [lab, ins] of tabs){ const b = document.createElement("button"); b.type = "button"; b.innerHTML = tex(lab); b.title = lab;
+    b.onmousedown = e => e.preventDefault();  // keep focus (and the caret) in the field
+    b.onclick = () => insertFn(ins); container.appendChild(b); }
+}
+function eqInsertInto(f, ins){
+  if (f.insert){ f.insert(ins, { selectionMode:"placeholder", focus:true }); }
+  else { const plain = ins.replace(/#[@0?]/g, "").replace(/\\left|\\right/g, ""); f.setRangeText(plain, f.selectionStart, f.selectionEnd, "end"); f.focus(); }
+  f.dispatchEvent(new Event("input"));
+}
+async function openEq(target){
+  EQ.target = target || $("#input");
+  const t = EQ.target, v = t.value, c = t.selectionStart ?? v.length;
+  // editing an existing $…$ around the caret? open it prefilled
+  let pre = "", disp = false; EQ.range = [t.selectionStart ?? v.length, t.selectionEnd ?? v.length];
+  const L = v.lastIndexOf("$", c - 1), R = v.indexOf("$", c);
+  if (L >= 0 && R >= 0 && L < R && !v.slice(L + 1, R).includes("\n")){
+    let a = L, b = R + 1; if (v[a - 1] === "$" && v[b] === "$"){ a--; b++; disp = true; }
+    const inner = v.slice(a, b).replace(/^\$\$?|\$\$?$/g, "");
+    if ((v.slice(0, a).match(/\$/g) || []).length % 2 === 0){ pre = inner; EQ.range = [a, b]; }
+  } else if (t.selectionEnd > t.selectionStart) pre = v.slice(t.selectionStart, t.selectionEnd);
+  $("#eqDisplay").checked = disp;
+  const ok = await ensureMathLive();
+  const wrap = $("#eqFieldWrap"); wrap.innerHTML = "";
+  const f = document.createElement(ok ? "math-field" : "input");
+  if (!ok){ f.type = "text"; f.placeholder = "LaTeX, e.g. \\frac{a}{b}"; }
+  wrap.appendChild(f); EQ.field = f;
+  if (ok){ f.setAttribute("math-virtual-keyboard-policy", "manual"); f.smartFence = true; f.smartSuperscript = true;
+    requestAnimationFrame(() => { try { const sc = { ...f.inlineShortcuts }; ["in","ne","or","and","not","xor","AA","EE","ee"].forEach(k => delete sc[k]);
+      Object.assign(sc, { "<=":"\\le", ">=":"\\ge", "!=":"\\ne", "->":"\\to", "=>":"\\Rightarrow", "+-":"\\pm", "~=":"\\approx", "deg":"^{\\circ}", "inf":"\\infty", "ang":"\\angle", "int":"\\int", "sum":"\\sum", "lim":"\\lim_{#?\\to#?}", "dx":"\\,dx", "dt":"\\,dt", "vec":"\\vec{#?}", "del":"\\partial" });
+      f.inlineShortcuts = sc; } catch (e) {} }); }
+  f.value = pre;
+  f.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey){ e.preventDefault(); e.stopPropagation(); eqDone(); } }, true);
+  const tabs = $("#eqTabs");
+  tabs.innerHTML = Object.keys(EQ_TABS).map(k => `<button type="button" data-t="${k}" class="${k === EQ.tab ? "sel" : ""}">${k}</button>`).join("");
+  tabs.querySelectorAll("button").forEach(b => b.onmousedown = e => e.preventDefault());
+  tabs.querySelectorAll("button").forEach(b => b.onclick = () => { setTimeout(() => EQ.field && EQ.field.focus(), 0); EQ.tab = b.dataset.t; tabs.querySelectorAll("button").forEach(x => x.classList.toggle("sel", x === b)); eqPalette($("#eqPal"), ins => eqInsertInto(EQ.field, ins), EQ_TABS[EQ.tab]); });
+  eqPalette($("#eqPal"), ins => eqInsertInto(f, ins), EQ_TABS[EQ.tab]);
+  $("#eqDlg").showModal(); setTimeout(() => f.focus(), 60);
+}
+function eqDone(){
+  const f = EQ.field, t = EQ.target; if (!f || !t) return;
+  const latex = (f.value || "").trim(); $("#eqDlg").close();
+  if (!latex){ t.focus(); return; }
+  const disp = $("#eqDisplay").checked, wrapd = disp ? `$$${latex}$$` : `$${latex}$`;
+  const [a, b] = EQ.range; const before = t.value.slice(0, a), after = t.value.slice(b);
+  const pad = (before && !/\s$/.test(before) ? " " : "") + wrapd + (after && !/^\s/.test(after) ? " " : "");
+  t.value = before + pad + after; const pos = (before + pad).length;
+  t.focus(); t.setSelectionRange(pos, pos); t.dispatchEvent(new Event("input"));
+  if (t.id === "input") autosize();
+}
+$("#eqInsert").onclick = eqDone;
+$("#eqDlg").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && e.target.id !== "eqCancel"){ e.preventDefault(); eqDone(); } });
+$("#eqCancel").onclick = () => { $("#eqDlg").close(); EQ.target && EQ.target.focus(); };
+$("#eqBtn").onclick = () => openEq($("#input"));
+document.addEventListener("keydown", e => {   // Ctrl+M or Alt+= in any text box opens the equation editor
+  const t = document.activeElement;
+  if (!t || !(t.tagName === "TEXTAREA" || (t.tagName === "INPUT" && t.type === "text")) || t.closest("#eqDlg")) return;
+  if ((e.ctrlKey && (e.key === "m" || e.key === "M")) || (e.altKey && (e.key === "=" || e.code === "Equal"))){ e.preventDefault(); openEq(t); }
+});
+function updateMathPreview(){
+  const v = $("#input").value, has = /\$[^$\n]+\$|\$\$[\s\S]+?\$\$/.test(v), p = $("#mathPreview");
+  p.hidden = !has; if (has) p.innerHTML = `<div class="pl">preview</div>` + renderMd(v);
+}
+$("#input").addEventListener("input", updateMathPreview);
+$("#input").addEventListener("dblclick", () => { const t = $("#input"), v = t.value, c = t.selectionStart;   // double-click an equation to edit it
+  const L = v.lastIndexOf("$", c - 1), R = v.indexOf("$", c); if (L >= 0 && R > L){ t.setSelectionRange(c, c); openEq(t); } });
+
 /* ---------------- solve panel (math / physics) ---------------- */
 let _ml = null;
 function ensureMathLive(){
@@ -1318,6 +1438,7 @@ function solveCard(q){
   c.innerHTML = `<div class="qhead">🧮 Work it out</div><div class="qprompt md">${renderMd(q.prompt)}</div>
     ${q.givens.length ? `<div class="givens"><span class="muted">Given</span>${q.givens.map(g => `<button class="gchip" data-sym="${esc(g.sym)}" title="insert ${esc(g.name)}">${tex(g.latex)}</button>`).join("")}</div>` : ""}
     ${q.target.latex ? `<div class="muted find">Find ${tex(q.target.latex)}${q.target.unit ? ` in ${esc(q.target.unit)}` : ""}</div>` : ""}
+    ${locked ? "" : `<div class="mpal"></div>`}
     <div class="steps"></div>
     ${locked ? "" : `<div class="stepbar"><button class="btn addstep">＋ line</button><span class="muted tip">Enter = new line · <b>/</b> fraction · <b>^</b> power · type <b>sqrt</b>, <b>pi</b>, <b>omega</b>… · ⌨ for the math keyboard</span></div>`}
     <div class="finalrow"><span class="flabel">Answer</span><div class="fslot"></div><input class="funit" placeholder="unit" list="unitlist" value="${esc(A.unit || "")}"><span class="fprev muted"></span></div>
@@ -1411,6 +1532,9 @@ function solveCard(q){
     c.querySelector(".qsend").textContent = "Answered";
     send("", { answer: ans, label:`✍ submitted my working (${steps.length} line${steps.length === 1 ? "" : "s"})${fin ? ` · answer: ${fin}${ans.unit ? " " + ans.unit : ""}` : ""}` });
   });
+  const mp = c.querySelector(".mpal");
+  if (mp) eqPalette(mp, ins => { const f = focused || stepsEl.querySelector(".mfield"); if (f) eqInsertInto(f, ins); },
+    [["\\frac{a}{b}","\\frac{#@}{#?}"],["x^{n}","#@^{#?}"],["x_{i}","#@_{#?}"],["\\sqrt{x}","\\sqrt{#0}"],["\\left(\\,\\right)","\\left(#0\\right)"],["\\cdot","\\cdot"],["\\pi","\\pi"],["\\omega","\\omega"],["\\theta","\\theta"],["\\Delta","\\Delta"],["j","j"],["e^{x}","e^{#?}"],["\\sin","\\sin\\left(#0\\right)"],["\\cos","\\cos\\left(#0\\right)"],["\\ln","\\ln\\left(#0\\right)"],["\\log","\\log_{10}\\left(#0\\right)"],["|x|","\\left|#0\\right|"],["^{\\circ}","^{\\circ}"]]);
   (locked ? Promise.resolve() : ensureMathLive()).then(build);
   return c;
 }
@@ -1567,7 +1691,7 @@ function buildPredict(q, body, A, locked){
   body.innerHTML = `<pre class="ctcode">${esc(q.code)}</pre>
     <div class="qlabel">What exactly does it print? <span class="muted">(an error counts: write e.g. <code>IndexError: …</code>)</span></div>
     <textarea class="code ptext" rows="3" spellcheck="false" placeholder="your predicted output, line by line">${esc(A.text || "")}</textarea>
-    ${q.thinking ? `<div class="qlabel"><span>Why? <span class="muted">(trace it step by step)</span></span><button class="iconbtn micbtn qmic" title="Dictate">🎤</button></div><textarea class="qthink" rows="2">${esc(A.thinking || "")}</textarea>` : ""}
+    ${q.thinking ? `<div class="qlabel"><span>Why? <span class="muted">(trace it step by step)</span></span><span><button class="iconbtn eqmini" title="Insert an equation (Ctrl+M)">∑</button><button class="iconbtn micbtn qmic" title="Dictate">🎤</button></span></div><textarea class="qthink" rows="2">${esc(A.thinking || "")}</textarea>` : ""}
     ${q.confidence ? `<div class="qlabel">How sure are you?</div><div class="qconf">${[1,2,3,4,5].map(n => `<button data-c="${n}" class="${A.confidence == n ? "sel" : ""}">${n}</button>`).join("")}</div>` : ""}`;
   let conf = A.confidence || null;
   if (locked) body.querySelectorAll("textarea,button").forEach(x => x.disabled = true);
