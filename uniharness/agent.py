@@ -286,10 +286,13 @@ class Agent:
         if len(text) < self.cfg.brain_auto_chars or not hasattr(self.brain_llm, "structured"):
             return
 
+        course = self.session.course  # the course this teaching happened under, even if you switch before the background job runs
+
         def work():
             try:
-                meta = self.materials.meta(self.session.course) if self.session.course else {}
-                extract_session(self.brain_llm, self.brain, self.session, min_chars=self.cfg.brain_auto_chars, subject_hint=meta.get("name", ""))
+                meta = self.materials.meta(course) if course else {}
+                extract_session(self.brain_llm, self.brain, self.session, min_chars=self.cfg.brain_auto_chars,
+                                subject_hint=meta.get("name", ""), course=course)
                 self.session.save(self.cfg.sessions_dir)
             except Exception:
                 traceback.print_exc()
@@ -310,12 +313,32 @@ class Agent:
     def switch_course(self, slug: str) -> int:
         """Change this session's course; progress made under General moves along."""
         s = self.session
-        old, s.course = s.course, slug
+        old = s.course
+        if old and old not in (self.GENERAL, slug):
+            self._flush_brain(old)  # what was taught under the old course stays in the old course
+        s.course = slug
         moved = 0
         if old == self.GENERAL and slug != self.GENERAL:
             moved = self.learner.move_session(s.id, old, slug)
             self.brain.retag_session(s.id, old, slug)
         return moved
+
+    def _flush_brain(self, course: str) -> None:
+        text, _ = uncovered_session_text(self.session)
+        if len(text) < 200 or not hasattr(self.brain_llm, "structured"):
+            return
+
+        def work():
+            try:
+                meta = self.materials.meta(course) or {}
+                extract_session(self.brain_llm, self.brain, self.session, min_chars=200, subject_hint=meta.get("name", ""), course=course)
+                self.session.save(self.cfg.sessions_dir)
+            except Exception:
+                traceback.print_exc()
+
+        t = threading.Thread(target=work, daemon=True)
+        t.start()
+        t.join(timeout=0.05)
 
     WRAP_SCHEMA = {"type": "object", "properties": {"title": {"type": "string", "description": "4-8 word title of what was studied"},
                    "summary": {"type": "string", "description": "two sentences: what was covered and how it went"},

@@ -467,6 +467,44 @@ def create_app(cfg: Config, make_llm, make_brain=None, managed: bool = False) ->
             raise HTTPException(404)
         return d
 
+    @app.get("/api/brain/course")
+    def brain_course(course: str = ""):
+        sess_names = {x["id"]: x for x in Session.list(cfg.sessions_dir, limit=1000)}
+        facts = brain().course_nodes(course or None)
+        used = sorted({sid for f in facts for sid in f["sessions"]})
+        return {"facts": facts, "sessions": [{"id": sid, "title": (sess_names.get(sid) or {}).get("title") or sid,
+                                              "course": (sess_names.get(sid) or {}).get("course")} for sid in used]}
+
+    @app.post("/api/brain/courses")
+    async def brain_set_courses(request: Request):
+        body = await request.json()
+        action = body.get("action")
+        if action not in ("move", "add", "remove", "delete"):
+            raise HTTPException(400, "unknown action")
+        course = body.get("course") or None
+        if course and not Materials(cfg.courses_dir).exists(course):
+            raise HTTPException(404, "no such course")
+        return {"changed": brain().set_courses([str(i) for i in body.get("ids") or []], action, course, body.get("from") or None)}
+
+    @app.post("/api/sessions/{sid}/course")
+    async def session_course(sid: str, request: Request):
+        """Re-file a whole lesson: the session, what the brain learned from it and your progress move to another course."""
+        body = await request.json()
+        new = body.get("course")
+        m = Materials(cfg.courses_dir)
+        if not new or not m.exists(new):
+            raise HTTPException(404, "no such course")
+        a = get_agent(sid)
+        old = a.session.course
+        if old == new:
+            return {"moved": 0}
+        a.session.course = new
+        n = brain().retag_session(sid, old, new)
+        if old:
+            a.learner.move_session(sid, old, new)
+        a.session.save(cfg.sessions_dir)
+        return {"moved": n, "from": old, "to": new}
+
     @app.delete("/api/brain/node/{nid}")
     def brain_delete(nid: str):
         return {"ok": brain().delete_node(nid)}

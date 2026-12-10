@@ -188,3 +188,22 @@ def test_auditor_merges_reworded_duplicates_only(cfg):
     r = extract_into_brain(llm, b, "lecture text", "ctrl", {"type": "file", "ref": "ctrl/l1.pdf"})
     assert r["reused"] == [nid] and len(r["created"]) == 1
     assert "candidate" in llm.structured_calls[1] and nid in llm.structured_calls[1]
+
+
+def test_switching_course_keeps_earlier_teaching_in_the_old_course(cfg):
+    """Teaching that wasn't extracted yet is filed under the course it happened in, not the one you switched to."""
+    cfg.brain_auto_chars = 10_000  # no automatic extraction during the turn
+    payload = {"propositions": [{"key": "p1", "statement": "DESeq2 estimates size factors with the median-of-ratios method.", "kind": "fact", "concepts": ["size factors"]}], "chains": []}
+    llm = FakeLLM([[{"type": "text", "text": "DESeq2 normalises counts with size factors from the median of ratios. " * 6}]], structured_script=[payload])
+    a = Agent(cfg, llm)
+    a.materials.create("Neuro Genomics")
+    a.materials.create("Optics")
+    a.session.course = "neuro-genomics"
+    run(a, "how does DESeq2 normalise?")
+    a.switch_course("optics")
+    for _ in range(60):
+        if a.brain.nodes:
+            break
+        time.sleep(0.05)
+    (n,) = a.brain.nodes.values()
+    assert n["courses"] == ["neuro-genomics"]

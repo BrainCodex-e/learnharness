@@ -411,6 +411,19 @@ body:not(.b3d) .bkey{display:none}
 .bkey .dot{width:12px;height:12px;border-radius:50%;flex:none;background:currentColor;box-shadow:0 0 0 2px #0b0d14, 0 0 7px currentColor}
 .bkey .n{margin-left:auto;color:var(--muted);font-size:12px}
 .bkey .note{color:var(--muted);line-height:1.45;padding:2px 5px}
+.bkey .mg{border:1px solid var(--line);background:var(--panel);color:var(--muted);border-radius:6px;font-size:11px;padding:1px 6px;cursor:pointer;margin-left:6px}
+.bkey .mg:hover{color:var(--ink);border-color:var(--accent)}
+.cchips .cchip button{border:0;background:none;color:var(--muted);cursor:pointer;padding:0 0 0 4px;font-size:12px}
+.cchips .cchip button:hover{color:var(--bad)}
+.cmove{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
+.cmove select,.mbar select,.mgh select{border:1px solid var(--line);border-radius:8px;padding:4px 6px;background:var(--bg);color:var(--ink);font-size:12.5px;max-width:100%}
+.mgrp{border:1px solid var(--line);border-radius:10px;margin:8px 0;overflow:hidden}
+.mgh{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 8px;background:var(--bg);font-size:13px}
+.mgh label{flex:1;min-width:0;cursor:pointer}
+.mfact{display:flex;gap:8px;align-items:flex-start;padding:6px 8px;border-top:1px solid var(--line);font-size:13px;cursor:pointer;flex-wrap:wrap}
+.mfact .md{flex:1;min-width:0} .mfact .md p{margin:0}
+.mbar{position:sticky;bottom:-16px;background:var(--panel);border-top:1px solid var(--line);padding:8px 0;display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:12.5px}
+.btn.danger{border-color:var(--bad);color:var(--bad)}
 .bfire{position:absolute;left:50%;top:120px;transform:translateX(-50%);background:rgba(10,14,24,.8);color:#cfe9ff;border:1px solid #23304a;border-radius:99px;padding:5px 14px;font-size:13px;opacity:0;transition:opacity .6s;pointer-events:none;z-index:3;white-space:nowrap}
 .bfire.on{opacity:1}
 .tip3d{background:rgba(8,10,18,.9);color:#e6edf7;border:1px solid #2a3348;border-radius:8px;padding:5px 9px;font:12.5px var(--font);max-width:320px;white-space:normal}
@@ -431,6 +444,13 @@ body:not(.b3d) .bkey{display:none}
 .bdetail .lnk:hover{outline:1px solid var(--accent)}
 .bdetail .why{font-size:12.5px;color:var(--muted);margin:-2px 0 6px 8px}
 .tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:99px;background:var(--bg);border:1px solid var(--line);margin:0 4px 4px 0}
+.sec > h4.fold{cursor:pointer;user-select:none;justify-content:flex-start;gap:2px;align-items:center}
+.sec > h4.fold > a{margin-left:auto;white-space:nowrap}
+.sec > h4.fold::before{content:"▾";display:inline-block;width:13px;color:var(--muted);font-size:11px;transition:transform .15s}
+.sec.min > h4.fold::before{transform:rotate(-90deg)}
+.sec.min > :not(h4){display:none}
+.sec > h4 .cnt{font-weight:600;color:var(--muted);background:var(--bg);border:1px solid var(--line);border-radius:99px;padding:0 6px;font-size:11px;margin-left:5px;display:none;letter-spacing:0}
+.sec.min > h4 .cnt{display:inline}
 .learned{list-style:none;margin:0;padding:0;font-size:13.5px}
 .learned li{padding:6px 8px;border-left:3px solid var(--accent);background:var(--bg);border-radius:0 8px 8px 0;margin-bottom:5px;cursor:pointer;line-height:1.4}
 .learned li:hover{background:var(--accent-soft)}
@@ -1106,7 +1126,7 @@ async function loadBrain(){
   const d = await (await fetch("/api/memory?" + params)).json();
   B.data = d; renderLayers(d.counts);
   const c = d.counts;
-  $("#bStats").innerHTML = `🧠 ${c.fact} facts · ${c.concept} concepts · ${c.misconception} mistakes caught · ${c.session} lessons · ${c.source} sources<br>${d.stats.chains} reasoning chains · ${d.stats.cross_course} facts shared across courses`;
+  if ($("#bStats")) $("#bStats").innerHTML = `🧠 ${c.fact} facts · ${c.concept} concepts · ${c.misconception} mistakes caught · ${c.session} lessons · ${c.source} sources<br>${d.stats.chains} reasoning chains · ${d.stats.cross_course} facts shared across courses`;
   $("#bImport").hidden = !v.startsWith("c:");
   drawBrain(d);
   if (B.focus) showNode(B.focus);
@@ -1310,7 +1330,7 @@ async function draw3D(d){
       G3.graph.postProcessingComposer().addPass(bloom);
     } catch(e){ console.warn("bloom unavailable", e); }
     G3.graph.onEngineTick(() => placeLabels());
-    G3.graph.onEngineStop(() => { if (G3.fitPending){ G3.fitPending = false; G3.graph.zoomToFit(700, 50); } });  // re-frame once, gently, unless you've already moved the camera
+    G3.graph.onEngineStop(() => { if (G3.fitPending){ G3.fitPending = false; fitView(700); } });  // re-frame once, gently, unless you've already moved the camera
     new ResizeObserver(() => { if (G3.graph) G3.graph.width(el.clientWidth).height(el.clientHeight); }).observe(el);
   }
   // pull each node toward its cluster's centre: dendrite clusters instead of one hairball
@@ -1329,7 +1349,7 @@ async function draw3D(d){
   G3.nodes = nodes; G3.clusterOf = clusterOf;
   // the layout is computed before the first frame (warm-up), so nothing flies around; then one quiet settle
   G3.fitPending = true;
-  setTimeout(() => G3.graph.zoomToFit(0, 50), 30);
+  setTimeout(() => fitView(0), 60);
   renderKey(keys, size, names, nodes);
   if (G3.pendingFire){ const f = G3.pendingFire; G3.pendingFire = null; setTimeout(() => fire(f), 2200); }
 }
@@ -1341,7 +1361,7 @@ function renderKey(keys, size, names, nodes){
   const coloured = {}; nodes.forEach(n => { if (["fact", "concept", "course"].includes(n.type)) coloured[n._c] = (coloured[n._c] || 0) + 1; });
   keys = keys.filter(c => coloured[c]); size = coloured;  // lessons, mistakes etc. have their own colours: count only dots drawn in the course colour
   $("#bKeyBody").innerHTML = `
-    <h4>Colour = course <span style="text-transform:none;letter-spacing:0">(click to fly there)</span></h4>${keys.map(c => `<div class="row cl" data-c="${esc(c)}"><span class="dot" style="color:hsl(${clusterHue(c)},70%,62%)"></span>${esc(label(c))}<span class="n">${size[c] || 0}</span></div>`).join("")}
+    <h4>Colour = course <span style="text-transform:none;letter-spacing:0">(click to fly there)</span></h4>${keys.map(c => `<div class="row cl" data-c="${esc(c)}"><span class="dot" style="color:hsl(${clusterHue(c)},70%,62%)"></span>${esc(label(c))}<span class="n">${size[c] || 0}</span><button class="mg" data-mg="${esc(c === "shared" ? "" : c)}" title="see and fix what's filed here">manage</button></div>`).join("")}
     <h4>Brightness = how well you know it</h4>
     <div class="row"><span class="dot" style="color:hsl(${h},85%,80%)"></span>Solid</div>
     <div class="row"><span class="dot" style="color:hsl(${h},85%,64%)"></span>Learning</div>
@@ -1350,7 +1370,8 @@ function renderKey(keys, size, names, nodes){
     ${KEYTYPES.some(([t, , c]) => c && has.has(t)) ? `<h4>Other kinds of memory</h4>` + KEYTYPES.filter(([t, , c]) => c && has.has(t)).map(([t, l, c]) => `<div class="row"><span class="dot" style="color:${c}"></span>${l}</div>`).join("") : ""}
     <h4>Size and lines</h4><div class="note">Bigger dots have more connections. Lines inside a course join facts ("because", "needed for"). A faint line between courses is an idea they share.</div>`;
   $("#bKey").hidden = false;
-  $("#bKeyBody").querySelectorAll("[data-c]").forEach(r => r.onclick = () => flyToCluster(r.dataset.c));
+  $("#bKeyBody").querySelectorAll("[data-c]").forEach(r => r.onclick = (e) => { if (e.target.dataset.mg !== undefined) return; flyToCluster(r.dataset.c); });
+  $("#bKeyBody").querySelectorAll("[data-mg]").forEach(b => b.onclick = () => manageCourse(b.dataset.mg));
 }
 function flyToCluster(c){
   const ns = (G3.nodes || []).filter(n => n._c === c); if (!ns.length) return;
@@ -1361,6 +1382,17 @@ function flyToCluster(c){
   // look from the side (perpendicular to the line from the centre), so other courses aren't stacked behind this one
   const px = len < 1 ? 0 : -m.z / len, pz = len < 1 ? 1 : m.x / len;
   G3.graph.cameraPosition({ x: m.x + px * d + m.x / len * d * .35, y: m.y + d * .2, z: m.z + pz * d + m.z / len * d * .35 }, m, 1100);
+}
+function fitView(ms){  // frame every node with room for the glow sprites, never closer than a comfortable distance
+  if (!G3.graph || !G3.nodes || !G3.nodes.length) return;
+  const ns = G3.nodes.filter(n => isFinite(n.x)); if (!ns.length) return;
+  const c = ns.reduce((a, n) => ({ x:a.x + n.x / ns.length, y:a.y + n.y / ns.length, z:a.z + n.z / ns.length }), { x:0, y:0, z:0 });
+  const r = Math.max(...ns.map(n => Math.hypot(n.x - c.x, n.y - c.y, n.z - c.z))) + 28;
+  const el = $("#b3d"), aspect = Math.max(.4, Math.min(el.clientWidth / Math.max(1, el.clientHeight), 1));
+  const d = Math.max(160, r / Math.tan((G3.graph.camera().fov || 50) * Math.PI / 360) / aspect * 1.08);
+  const p = G3.graph.camera().position, v = { x:p.x - c.x, y:p.y - c.y, z:p.z - c.z }, l = Math.hypot(v.x, v.y, v.z) || 1;
+  const dir = l < 1 ? { x:0, y:.25, z:1 } : { x:v.x / l, y:v.y / l, z:v.z / l };
+  G3.graph.cameraPosition({ x:c.x + dir.x * d, y:c.y + dir.y * d, z:c.z + dir.z * d }, c, ms);
 }
 function placeLabels(){
   if (!G3.nodes) return;
@@ -1409,6 +1441,47 @@ const LINK_NAMES = { "because→":"Leads to", "←because":"Because of", "about�
   "practised→":"Practised", "←practised":"Practised in lesson", "from→":"From source", "←from":"Facts from it", "tests→":"Tests", "←tests":"On deadline",
   "←covers":"Course", "covers→":"Covers", "in→":"Course", "←in":"Lessons", "for→":"Course", "←for":"Deadlines" };
 const TICON = { fact:"●", concept:"■", misconception:"▲", session:"◆", source:"▪", exam:"★", course:"⬡" };
+function courseOpts(ph){ return `<option value="">${esc(ph)}</option>` + (((state.st||{}).courses) || []).map(c => `<option value="${esc(c.slug)}">${esc(c.name)}</option>`).join(""); }
+function toastB(t){ const box = $("#bFire"); box.textContent = t; box.classList.add("on"); clearTimeout(G3.fireT); G3.fireT = setTimeout(() => box.classList.remove("on"), 3500); }
+async function setFactCourses(ids, action, course, from){
+  const r = await fetch("/api/brain/courses", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ ids, action, course, from }) });
+  const d = await r.json(); B.reload = true; clearTimeout(B.reT); B.reT = setTimeout(() => { if (B.reload){ B.reload = false; loadBrain(); } }, 400); return d;
+}
+/* 📚 one course's memories: see what's in it, move or drop what doesn't belong */
+async function manageCourse(slug){
+  const courseName = c => (((state.st||{}).courses||[]).find(x => x.slug === c) || { name: c }).name;
+  const d = await (await fetch(`/api/brain/course?course=${encodeURIComponent(slug)}`)).json();
+  const title = slug ? courseName(slug) : "Not tied to a course";
+  const bySess = {}; d.facts.forEach(f => { const k = f.sessions[0] || (f.files[0] ? "file:" + f.files[0] : "other"); (bySess[k] = bySess[k] || []).push(f); });
+  const sname = Object.fromEntries(d.sessions.map(x => [x.id, x]));
+  const groups = Object.entries(bySess).map(([k, fs]) => {
+    const isS = !k.startsWith("file:") && k !== "other", sx = sname[k];
+    const head = isS ? `💬 ${esc((sx && sx.title) || "lesson")}${sx && sx.course && sx.course !== slug ? ` <span class="muted">(lesson is in ${esc(courseName(sx.course))})</span>` : ""}` : k === "other" ? "Other" : `📄 ${esc(k.slice(5))}`;
+    return `<div class="mgrp"><div class="mgh"><label><input type="checkbox" data-g="${esc(k)}"> ${head}</label><span class="muted">${fs.length}</span>
+        ${isS ? `<select data-lesson="${esc(k)}">${courseOpts("Move whole lesson to…")}</select>` : ""}</div>
+      ${fs.map(f => `<label class="mfact"><input type="checkbox" data-id="${esc(f.id)}" data-grp="${esc(k)}"><span class="md">${renderMd(f.statement)}</span>${f.courses.length > 1 ? `<span class="muted" style="font-size:11.5px">also: ${f.courses.filter(c => c !== slug).map(courseName).map(esc).join(", ")}</span>` : ""}</label>`).join("")}</div>`;
+  }).join("");
+  $("#bDetail").innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><b>📚 ${esc(title)}</b><a class="muted" id="mgBack" style="cursor:pointer">← back</a></div>
+    <p class="muted" style="font-size:12.5px;margin:4px 0 8px">${d.facts.length ? `${d.facts.length} memories, grouped by where they came from. Tick what doesn't belong here and move it.` : "No memories in this course yet. They appear as you study with this course selected, or when you import its files."}</p>
+    ${groups}
+    ${d.facts.length ? `<div class="mbar"><span id="mgN">0 selected</span><select id="mgMove">${courseOpts("Move to…")}</select>${slug ? `<button class="btn" id="mgRemove" title="keeps the memory, just not in this course">Remove from course</button>` : ""}<button class="btn" id="mgDel">🗑 Delete</button></div>` : ""}`;
+  const boxes = () => [...$("#bDetail").querySelectorAll("input[data-id]")];
+  const sel = () => boxes().filter(b => b.checked).map(b => b.dataset.id);
+  const upd = () => { const n = sel().length; if ($("#mgN")) $("#mgN").textContent = `${n} selected`; };
+  $("#bDetail").querySelectorAll("input[data-g]").forEach(g => g.onchange = () => { boxes().filter(b => b.dataset.grp === g.dataset.g).forEach(b => b.checked = g.checked); upd(); });
+  boxes().forEach(b => b.onchange = upd);
+  $("#mgBack").onclick = () => { $("#bDetail").innerHTML = `<div class="muted">Click a node to see why it holds, what it leads to, and where you learned it.<br><br><span id="bStats"></span></div>`; loadBrain(); };
+  const after = async (msg) => { toastB(msg); await new Promise(r => setTimeout(r, 450)); manageCourse(slug); };
+  if ($("#mgMove")) $("#mgMove").onchange = async () => { const to = $("#mgMove").value, ids = sel(); if (!to || !ids.length){ $("#mgMove").value = ""; return; }
+    await setFactCourses(ids, slug ? "remove" : "move", slug ? null : to, slug || null); if (slug) await setFactCourses(ids, "add", to); after(`Moved ${ids.length} to ${courseName(to)}`); };
+  if ($("#mgRemove")) $("#mgRemove").onclick = async () => { const ids = sel(); if (!ids.length) return; await setFactCourses(ids, "remove", null, slug); after(`Removed ${ids.length} from ${title}`); };
+  if ($("#mgDel")) $("#mgDel").onclick = async () => { const ids = sel(); if (!ids.length) return;
+    if (!$("#mgDel").dataset.sure){ $("#mgDel").dataset.sure = "1"; $("#mgDel").textContent = `Delete ${ids.length} for good?`; $("#mgDel").classList.add("danger"); return; }
+    await setFactCourses(ids, "delete"); after(`Deleted ${ids.length}`); };
+  $("#bDetail").querySelectorAll("select[data-lesson]").forEach(sl => sl.onchange = async () => { if (!sl.value) return;
+    const r = await (await fetch(`/api/sessions/${sl.dataset.lesson}/course`, { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ course: sl.value }) })).json();
+    after(`Moved the lesson and ${r.moved || 0} memories to ${courseName(sl.value)}`); });
+}
 async function showNode(id){
   B.focus = id;
   if (B.nodeSel && !document.body.classList.contains("b3d")) B.nodeSel.selectAll("circle,rect,path").attr("stroke", n => n.id === id ? "var(--ink)" : (n.type === "course" ? "var(--ink)" : "var(--panel)")).attr("stroke-width", n => n.id === id ? 3 : (n.type === "course" ? 2 : 1.5));
@@ -1420,7 +1493,6 @@ async function showNode(id){
   const plain = (n.text || n.label);
   if (n.type === "fact"){
     const f = n.fact;
-    head += (f.courses||[]).map(c => `<span class="tag">📚 ${esc(courseName(c))}</span>`).join("");
     body += `<div class="stmt md">${md(f.statement)}</div>${f.concepts.length ? `<div>${f.concepts.map(c => `<span class="tag">#${esc(c)}</span>`).join("")}</div>` : ""}`;
     if (f.because.length) body += `<h5>Why it holds</h5>` + f.because.map(b => b.premises.map(p => `<span class="lnk md" data-id="fact:${p.id}">${md(p.statement)}</span>`).join("") + (b.why ? `<div class="why">⇒ ${esc(b.why)}</div>` : "")).join("");
     if (f.leads_to.length) body += `<h5>Leads to</h5>` + f.leads_to.map(l => `<span class="lnk md" data-id="fact:${l.id}">${md(l.statement)}</span>` + (l.why ? `<div class="why">${esc(l.why)}</div>` : "")).join("");
@@ -1428,6 +1500,8 @@ async function showNode(id){
       : s.type === "file" ? `<span class="tag">📄 ${esc(s.ref)}</span>`
       : s.type === "web" && /^https?:\/\//.test(s.ref || "") ? `<a class="tag" href="${esc(s.ref)}" target="_blank" rel="noopener noreferrer">🌐 ${esc(s.title || new URL(s.ref).hostname)}</a>` : `<span class="tag">${esc(s.type)}</span>`).join("");
     body += `<h5>Where you met it</h5><div>${srcs}</div>`;
+    body += `<h5>Course</h5><div class="cchips">${(f.courses || []).map(c => `<span class="tag cchip">📚 ${esc(courseName(c))}<button title="not part of this course" data-untag="${esc(c)}">✕</button></span>`).join("") || `<span class="muted">not tied to any course</span>`}</div>
+      <div class="cmove"><select data-cm="move">${courseOpts("Move to course…")}</select><select data-cm="add">${courseOpts("Also belongs to…")}</select></div>`;
     acts = [["teach","📖 Teach me this"],["grill","🔥 Grill me"],["why","❓ Why is this true?"],["del","🗑"]];
   } else {
     body += `<div class="stmt md">${md(n.type === "session" ? n.label : plain)}</div>`;
@@ -1440,6 +1514,7 @@ async function showNode(id){
       acts = [["checkmis","🔎 Check if I still think this"]];
     } else if (n.type === "session"){
       body += `<div class="muted">${esc(n.date || "")}${n.course ? " · " + esc(courseName(n.course)) : ""}</div>` + (n.summary ? `<p>${esc(n.summary)}</p>` : "") + (n.next_steps ? `<p class="muted">Next: ${esc(n.next_steps)}</p>` : "");
+      body += `<h5>Wrong course?</h5><div class="cmove"><select data-lesson="${esc(id.slice(8))}">${courseOpts("Move this lesson and what it taught to…")}</select></div>`;
       acts = [["open","↩ Open this lesson"],["recap","⚡ Quick recap quiz"]];
     } else if (n.type === "source"){
       body += n.kind === "web" ? `<a class="tag" href="${esc(n.ref)}" target="_blank" rel="noopener noreferrer">🌐 open page</a>` : `<span class="tag">📄 ${esc(n.ref)}</span>`;
@@ -1455,6 +1530,11 @@ async function showNode(id){
   if (["fact","concept","misconception"].includes(n.type)) acts.push(["pset", B.practice.has(id) ? "✓ In practice set" : "＋ Practice set"]);
   $("#bDetail").innerHTML = head + body + (acts.length ? `<h5>Do something with it</h5><div style="display:flex;gap:6px;flex-wrap:wrap">${acts.map(([a, l]) => `<button class="btn" data-act="${a}">${l}</button>`).join("")}</div>` : "");
   $("#bDetail").querySelectorAll(".lnk").forEach(a => a.onclick = () => showNode(a.dataset.id));
+  $("#bDetail").querySelectorAll("[data-untag]").forEach(b => b.onclick = async () => { await setFactCourses([n.brain_id], "remove", null, b.dataset.untag); showNode(id); });
+  $("#bDetail").querySelectorAll("[data-cm]").forEach(sl => sl.onchange = async () => { if (!sl.value) return; await setFactCourses([n.brain_id], sl.dataset.cm, sl.value); showNode(id); });
+  $("#bDetail").querySelectorAll("[data-lesson]").forEach(sl => sl.onchange = async () => { if (!sl.value) return;
+    const r = await (await fetch(`/api/sessions/${sl.dataset.lesson}/course`, { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ course: sl.value }) })).json();
+    toastB(`Moved the lesson and ${r.moved || 0} memories to ${courseName(sl.value)}`); loadBrain(); });
   $("#bDetail").querySelectorAll("[data-sess]").forEach(a => a.onclick = () => { closeBrain(); openSession(a.dataset.sess); });
   $("#bDetail").querySelectorAll("[data-act]").forEach(b => b.onclick = async () => {
     const a = b.dataset.act;
@@ -1711,6 +1791,23 @@ function renderPhone(st){
 }
 $("#phoneBtn").onclick = openPhone;
 $("#labBtn").onclick = () => openLab(null);
+
+/* ---------------- sidebar sections fold away (click the heading; remembered) ---------------- */
+(function(){
+  let folded = {}; try { folded = JSON.parse(localStorage.getItem("uh_fold") || "{}"); } catch(e) {}
+  document.querySelectorAll(".sec[id]").forEach(sec => {
+    const h = sec.querySelector(":scope > h4"); if (!h || sec.id === "modesSec") return;
+    h.classList.add("fold"); h.title = "click to fold / unfold";
+    const cnt = document.createElement("span"); cnt.className = "cnt"; (h.querySelector("a") ? h.insertBefore(cnt, h.querySelector("a")) : h.appendChild(cnt));
+    const list = sec.querySelector("ul");
+    const count = () => { cnt.textContent = list ? list.children.length : ""; cnt.hidden = !list; };
+    if (list) new MutationObserver(count).observe(list, { childList:true }); count();
+    if (folded[sec.id]) sec.classList.add("min");
+    h.addEventListener("click", e => { if (e.target.closest("a")) return;
+      sec.classList.toggle("min"); folded[sec.id] = sec.classList.contains("min");
+      try { localStorage.setItem("uh_fold", JSON.stringify(folded)); } catch(e) {} });
+  });
+})();
 
 /* ---------------- 🔤 course glossary ---------------- */
 let GL = [];

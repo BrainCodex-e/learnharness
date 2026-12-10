@@ -309,6 +309,45 @@ class Brain:
                 "leads_to": [{"why": c.get("why", ""), "id": c["conclusion"], "statement": st(c["conclusion"])} for c in leads],
             }
 
+    def set_courses(self, ids: list[str], action: str, course: str | None = None, from_course: str | None = None) -> int:
+        """Your own corrections. action: move (only `course`), add, remove (drop `from_course` or `course`), delete."""
+        changed = 0
+        with self.lock:
+            for nid in ids:
+                n = self.nodes.get(nid)
+                if not n:
+                    continue
+                cs = list(n["courses"])
+                if action == "move" and course:
+                    cs = [course]
+                elif action == "add" and course and course not in cs:
+                    cs.append(course)
+                elif action == "remove":
+                    cs = [c for c in cs if c != (from_course or course)]
+                elif action == "delete":
+                    del self.nodes[nid]
+                    self._tri.pop(nid, None)
+                    self.chains = {k: v for k, v in self.chains.items() if v["conclusion"] != nid and nid not in v["premises"]}
+                    changed += 1
+                    continue
+                if cs != n["courses"]:
+                    n["courses"] = cs
+                    changed += 1
+            if changed:
+                self._index = None
+                self.save()
+        return changed
+
+    def course_nodes(self, course: str | None) -> list[dict]:
+        """Every fact tagged with a course (None: facts tagged with no course), with where it came from."""
+        with self.lock:
+            out = [{"id": n["id"], "statement": n["statement"], "courses": n["courses"], "kind": n["kind"],
+                    "sessions": sorted({s.get("ref") for s in n["sources"] if s.get("type") == "session" and s.get("ref")}),
+                    "files": sorted({s.get("ref") for s in n["sources"] if s.get("type") == "file" and s.get("ref")}),
+                    "created": n.get("created", 0)}
+                   for n in self.nodes.values() if (course in n["courses"] if course else not n["courses"])]
+        return sorted(out, key=lambda x: -x["created"])
+
     def retag_session(self, session_id: str, old: str | None, new: str) -> int:
         """Nodes learned in one session move from course `old` to `new` (keeping other courses' tags)."""
         n_moved = 0
@@ -502,7 +541,7 @@ _extracting: set[str] = set()
 _ex_lock = threading.Lock()
 
 
-def extract_session(llm, brain: Brain, session, min_chars: int = 1200, subject_hint: str = "") -> dict | None:
+def extract_session(llm, brain: Brain, session, min_chars: int = 1200, subject_hint: str = "", course: str | None = "__session__") -> dict | None:
     with _ex_lock:
         if session.id in _extracting:
             return None
@@ -511,7 +550,8 @@ def extract_session(llm, brain: Brain, session, min_chars: int = 1200, subject_h
         text, upto = uncovered_session_text(session)
         if len(text) < min_chars:
             return None
-        r = extract_into_brain(llm, brain, text, session.course, {"type": "session", "ref": session.id}, subject_hint)
+        r = extract_into_brain(llm, brain, text, session.course if course == "__session__" else course,
+                               {"type": "session", "ref": session.id}, subject_hint)
         session.brain_upto = upto
         return r
     finally:

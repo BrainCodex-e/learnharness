@@ -188,6 +188,9 @@ The bot runs from this computer (no server anywhere), and only answers the one c
 
 ## Memory: one graph (graph RAG)
 
+**Fixing what's filed where.** Each memory is tagged with the course you were studying when it was taught. Switching a session to another course keeps the earlier teaching in the old course. To fix a mistake: in the brain view's colour key, click **manage** next to a course to see its memories grouped by lesson. Tick the ones that don't belong, then move them, remove them from the course, or delete them. You can also move a whole lesson at once. Clicking a single memory shows its course chips (✕ removes one) and *Move to…* / *Also belongs to…* menus.
+
+
 Everything UniHarness remembers is **one graph**, which it calls the brain:
 
 | Node | What it is | Stored in |
