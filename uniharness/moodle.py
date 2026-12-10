@@ -108,7 +108,12 @@ def token_from_sso_link(link: str, site: str | None = None, passport: str | None
 DESKTOP_NAME = "uniharness-moodle.desktop"
 
 
-def install_url_handler(python: str) -> dict:
+def _q(p: str) -> str:
+    """Quote a path for a .desktop Exec line."""
+    return '"' + p + '"' if any(c in p for c in " \t'") else p
+
+
+def install_url_handler(python: str, data_dir: str | None = None) -> dict:
     """Register UniHarness as the handler for moodlemobile:// links (Linux desktops), so the token that Lemida's
     single sign-on hands to "the Moodle app" comes straight back here."""
     import platform
@@ -121,7 +126,7 @@ def install_url_handler(python: str) -> dict:
     apps.mkdir(parents=True, exist_ok=True)
     (apps / DESKTOP_NAME).write_text(
         "[Desktop Entry]\nType=Application\nName=UniHarness (Lemida sign-in)\n"
-        f"Exec={python} -m uniharness lemida-callback %u\nMimeType=x-scheme-handler/moodlemobile;\nNoDisplay=true\nTerminal=false\n",
+        f"Exec={('env UNIHARNESS_DATA=' + _q(str(data_dir)) + ' ') if data_dir else ''}{_q(python)} -m uniharness lemida-callback %u\nMimeType=x-scheme-handler/moodlemobile;\nNoDisplay=true\nTerminal=false\n",
         encoding="utf-8")
     done = []
     for cmd in (["xdg-mime", "default", DESKTOP_NAME, "x-scheme-handler/moodlemobile"], ["update-desktop-database", str(apps)]):

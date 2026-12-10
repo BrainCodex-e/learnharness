@@ -76,7 +76,14 @@ def main(argv: list[str] | None = None) -> None:
     app = create_app(cfg, make_llm, make_brain, managed=not args.fake)
     from .store import write_json
 
-    write_json(cfg.data_dir / "server.json", {"host": args.host, "port": args.port})  # for the Lemida sign-in hand-off
+    srv = {"host": args.host, "port": args.port, "data_dir": str(cfg.data_dir)}
+    write_json(cfg.data_dir / "server.json", srv)  # for the Lemida sign-in hand-off
+    try:
+        from pathlib import Path as _P
+
+        write_json(_P.home() / ".config" / "uniharness" / "server.json", srv)
+    except OSError:
+        pass
     url = f"http://{args.host}:{args.port}"
     st = B.agent_status(cfg, settings["agent"], settings)
     print(f"UniHarness running at {url}  ·  data in {cfg.data_dir}  ·  agent: {st['label']} ({st['plan']})")
@@ -91,22 +98,38 @@ def main(argv: list[str] | None = None) -> None:
 
 
 def lemida_callback(cfg, link: str) -> int:
-    """Your browser opened a moodlemobile:// link after Lemida's sign-in: hand it to the running app."""
+    """Your browser opened a moodlemobile:// link after Lemida's sign-in: hand it to the running UniHarness."""
     import shutil
     import subprocess
+    from pathlib import Path
 
     import httpx
 
     from .store import read_json
 
-    srv = read_json(cfg.data_dir / "server.json", {"host": "127.0.0.1", "port": 8765})
-    host = "127.0.0.1" if srv.get("host") in ("0.0.0.0", "", None) else srv["host"]
-    try:
-        r = httpx.post(f"http://{host}:{srv.get('port', 8765)}/api/lemida/sso-callback", json={"url": link}, timeout=60)
-        ok = r.status_code == 200
-        msg = f"Connected as {r.json().get('user', '')} ✓ Back to UniHarness." if ok else r.json().get("detail", r.text)
-    except Exception as e:
-        ok, msg = False, f"UniHarness isn't running ({e}). Start it and try again."
+    # where is UniHarness running? its data folder's note, the per-user note, then the usual ports
+    cands = []
+    for f in (cfg.data_dir / "server.json", Path.home() / ".config" / "uniharness" / "server.json"):
+        srv = read_json(f, None)
+        if srv:
+            host = "127.0.0.1" if srv.get("host") in ("0.0.0.0", "", None) else srv["host"]
+            cands.append(f"http://{host}:{srv.get('port', 8765)}")
+    cands += [f"http://127.0.0.1:{p}" for p in range(8765, 8776)]
+    ok, msg, base = False, "UniHarness isn't running. Start it, then click Sign in with Bar-Ilan again.", None
+    for url in dict.fromkeys(cands):
+        try:  # only hand the key to UniHarness itself, never to another app on the port
+            if httpx.get(f"{url}/api/ping", timeout=2).json().get("app") == "uniharness":
+                base = url
+                break
+        except Exception:
+            continue
+    if base:
+        try:
+            r = httpx.post(f"{base}/api/lemida/sso-callback", json={"url": link}, timeout=60)
+            ok = r.status_code == 200
+            msg = f"Connected as {r.json().get('user', '')} ✓ Back to UniHarness." if ok else r.json().get("detail", r.text)
+        except Exception as e:
+            msg = f"Couldn't reach UniHarness at {base}: {e}"
     print(msg)
     if shutil.which("notify-send"):
         subprocess.run(["notify-send", "UniHarness · Lemida", msg], timeout=10)

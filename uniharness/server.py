@@ -57,6 +57,10 @@ def create_app(cfg: Config, make_llm, make_brain=None, managed: bool = False) ->
         st = a._state_event()["state"]
         return {"state": st, "transcript": a.transcript()}
 
+    @app.get("/api/ping")
+    def ping():
+        return {"app": "uniharness", "data_dir": str(cfg.data_dir)}
+
     @app.get("/", response_class=HTMLResponse)
     def index():
         return (WEB / "index.html").read_text(encoding="utf-8")
@@ -500,7 +504,7 @@ def create_app(cfg: Config, make_llm, make_brain=None, managed: bool = False) ->
         passport = secrets.token_hex(8)
         L.state["sso"] = {"site": site, "passport": passport, "started": __import__("time").time()}
         L.save()
-        handler = install_url_handler(_sys.executable) if body.get("install", True) else {"ok": False, "reason": "skipped"}
+        handler = install_url_handler(_sys.executable, str(cfg.data_dir)) if body.get("install", True) else {"ok": False, "reason": "skipped"}
         return {"launch_url": sso_launch_url(site, passport), "handler": handler}
 
     @app.post("/api/lemida/sso-callback")
