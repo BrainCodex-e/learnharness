@@ -35,6 +35,10 @@ try:
     import control as ct
 except Exception:
     pass
+try:
+    from uniharness import optics  # ray tracing, ABCD, Gaussian beams, diffraction: see optics.__all__
+except Exception:
+    pass
 
 _fig_counter = [0]
 def _save_all_figures():
@@ -50,6 +54,16 @@ atexit.register(_save_all_figures)
 
 MAX_OUT = 8000
 MAX_IMAGES_TO_MODEL = 3
+
+
+def _env():
+    import os
+    from pathlib import Path
+
+    env = dict(os.environ)
+    root = str(Path(__file__).resolve().parents[2])  # so `from uniharness import optics` works even uninstalled
+    env["PYTHONPATH"] = root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    return env
 
 
 def run_python(args: dict, ctx: ToolContext) -> ToolResult:
@@ -68,6 +82,7 @@ def run_python(args: dict, ctx: ToolContext) -> ToolResult:
             [sys.executable, script.name],
             cwd=work,
             capture_output=True,
+            env=_env(),
             text=True,
             timeout=ctx.cfg.python_timeout,
         )
@@ -111,6 +126,8 @@ TOOLS = [
         description=(
             "Run a Python script to compute, verify or plot. Fresh process each call (no state kept), "
             "timeout ~60s. Pre-imported: numpy as np, scipy (signal, integrate, linalg, optimize), sympy as sp, "
+            "`optics` (from uniharness): thin_lens, ABCD matrices (M_free, M_lens, M_mirror, M_interface, system, efl), snell, fresnel, brewster, "
+            "thin_film_R, Gaussian beams (gaussian_w, q_param, q_through, q_to_w_R), single_slit, double_slit, grating, airy, propagate (angular spectrum), draw(spec). "
             "control as ct (python-control), matplotlib.pyplot as plt, math, cmath. print() results you need. "
             "Any matplotlib figure is saved and shown to both you and the learner; plot whenever a picture helps "
             "(functions, distributions, data, simulations, frequency responses, reaction curves, economic models…). "
