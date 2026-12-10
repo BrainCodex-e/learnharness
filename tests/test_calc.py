@@ -21,7 +21,7 @@ def test_units_and_conversions():
 def test_variables_parallel_spice_and_complex():
     out = run(["R1 = 4.7k", "C1 = 10n", "fc = 1/(2 pi R1 C1)", "fc in kHz", "R1 || 10k", "R1 + 1k || 1k", "(3+4j) in polar", "(1 + 2j) * (3 - j)"])
     assert out[:2] == ["4700", "10n"] and out[2] == "3386.28" and out[3] == "3.38628 kHz"
-    assert out[4] == "3197" and out[5] == "5200" and out[6] == "5 ∠ 53.13°" and out[7].startswith("5 + j5")
+    assert out[4] == "3197.28" and out[5] == "5200" and out[6] == "5 ∠ 53.13°" and out[7].startswith("5 + j5")
 
 
 def test_errors_are_helpful():
