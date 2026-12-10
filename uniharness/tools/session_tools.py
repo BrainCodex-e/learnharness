@@ -13,6 +13,14 @@ def t_set_course(args, ctx: ToolContext) -> ToolResult:
         names = ", ".join(c["slug"] for c in ctx.materials.courses()) or "none yet"
         return ToolResult(f"No course matches '{args['course']}'. Existing: {names}. Use create_course.", is_error=True)
     old = ctx.session.course
+    if old and old not in ("general", slug) and ctx.brain is not None and hasattr(ctx.llm, "structured"):
+        import threading
+
+        from ..brain import extract_session, uncovered_session_text
+
+        if len(uncovered_session_text(ctx.session)[0]) >= 200:  # what was taught so far stays filed under the old course
+            sess, llm, brain = ctx.session, ctx.llm, ctx.brain
+            threading.Thread(target=lambda: extract_session(llm, brain, sess, min_chars=200, course=old), daemon=True).start()
     ctx.session.course = slug
     if old == "general" and slug != "general":  # progress made under General moves with the session
         ctx.learner.move_session(ctx.session.id, old, slug)
