@@ -1443,20 +1443,45 @@ async function openLemida(){
   lemCoursesView(st);
 }
 function lemConnectView(st){
-  let mode = "pw";
+  let mode = "sso";
   const body = $("#lemBody");
   const draw = () => {
     body.innerHTML = `<p class="muted" style="margin:8px 0">Connect once and UniHarness pulls your lecture files, homework and deadlines from Lemida every few hours, through Moodle's official app API.</p>
-      <div class="lemtabs"><button data-m="pw" class="${mode === "pw" ? "sel" : ""}">Username & password</button><button data-m="tok" class="${mode === "tok" ? "sel" : ""}">Token</button><button data-m="sso" class="${mode === "sso" ? "sel" : ""}">Single sign-on link</button></div>
+      <div class="lemtabs"><button data-m="sso" class="${mode === "sso" ? "sel" : ""}">Sign in with Bar-Ilan</button><button data-m="pw" class="${mode === "pw" ? "sel" : ""}">Username & password</button><button data-m="tok" class="${mode === "tok" ? "sel" : ""}">Token</button></div>
       <div class="lemform"><input id="lemSite" value="${esc(st.site || "https://lemida.biu.ac.il")}" placeholder="https://lemida.biu.ac.il">
       ${mode === "pw" ? `<input id="lemUser" placeholder="Bar-Ilan username" autocomplete="username"><input id="lemPw" type="password" placeholder="Password" autocomplete="current-password">
         <div class="muted" style="font-size:12.5px">🔒 The password goes only from this app (on your computer) to Lemida, once, to get an app token. It's never saved; only the token is kept, in <code>data/lemida.json</code>.</div>`
       : mode === "tok" ? `<input id="lemTok" placeholder="Paste a token">
         <div class="muted" style="font-size:12.5px">In Lemida: your profile → Preferences → <b>Security keys</b>, then copy the key for “Moodle mobile web service”. If it isn't listed, sign in once with the Moodle app on your phone.</div>`
-      : `<div class="muted" style="font-size:12.5px">If Lemida signs you in through a university page: <a href="${esc(st.sso_url)}" target="_blank" rel="noopener">open this link</a> and sign in. Your browser will then try to open <code>moodlemobile://token=…</code>. Copy that link (in Chrome: DevTools → Network, or the address in the “open app?” prompt) and paste it here.</div>
-        <textarea id="lemSso" rows="2" placeholder="moodlemobile://token=…"></textarea>`}
-      <button class="btn primary" id="lemGo">Connect</button></div>`;
+      : `<ol class="steps-ol" style="margin:4px 0"><li>Click the button: Lemida opens in a new tab (sign in with your Bar-Ilan / Microsoft account if asked).</li>
+          <li>Chrome asks <b>“Open xdg-open?”</b>: click <b>Open</b>. That hands the app key back to UniHarness.</li><li>This window connects by itself.</li></ol>
+        <button class="btn primary" id="lemSsoGo" style="font-size:15px;padding:9px 14px">🎓 Sign in with Bar-Ilan</button>
+        <details style="margin-top:6px"><summary class="muted" style="font-size:12.5px;cursor:pointer">Chrome didn't ask, or you're not on Linux? Paste the link instead</summary>
+          <div class="muted" style="font-size:12.5px;margin:6px 0">After signing in, the browser tries to open a <code>moodlemobile://token=…</code> link. Copy it (Chrome: DevTools → Network before clicking) and paste it here.</div>
+          <textarea id="lemSso" rows="2" placeholder="moodlemobile://token=…" style="width:100%"></textarea></details>`}
+      <button class="btn ${mode === "sso" ? "" : "primary"}" id="lemGo" ${mode === "sso" ? 'style="display:none"' : ""}>Connect</button></div>`;
     body.querySelectorAll(".lemtabs button").forEach(b => b.onclick = () => { mode = b.dataset.m; draw(); });
+    const sso = $("#lemSsoGo");
+    if (sso) sso.onclick = async () => {
+      const r = await fetch("/api/lemida/sso/start", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ site: $("#lemSite").value.trim() }) });
+      const d = await r.json(); if (!r.ok) return $("#lemMsg").textContent = "⚠ " + (d.detail || "failed");
+      window.open(d.launch_url, "_blank");
+      $("#lemMsg").textContent = d.handler.ok ? "Waiting for the sign-in… (click Open when Chrome asks)" : `Waiting… (${d.handler.reason})`;
+      if (!d.handler.ok) body.querySelector("details").open = true;
+      const t0 = Date.now();
+      const poll = async () => {
+        if (!$("#lemDlg").open) return;
+        const s2 = await (await fetch("/api/lemida")).json();
+        if (s2.connected){ $("#lemWho").textContent = `${s2.user} · ${s2.sitename || s2.site}`; $("#lemMsg").textContent = "Connected ✓"; return lemCoursesView(s2); }
+        if (Date.now() - t0 < 300000) setTimeout(poll, 2000); else $("#lemMsg").textContent = "Didn't hear back. Try again, or paste the link below.";
+      };
+      poll();
+    };
+    const ta = $("#lemSso");
+    if (ta) ta.addEventListener("input", async () => { if (!/moodlemobile:\/\/token=/.test(ta.value)) return;
+      const r = await fetch("/api/lemida/connect", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ site: $("#lemSite").value.trim(), sso: ta.value.trim() }) });
+      const d = await r.json(); if (!r.ok) return $("#lemMsg").textContent = "⚠ " + (d.detail || "failed");
+      $("#lemWho").textContent = `${d.user} · ${d.sitename || d.site}`; $("#lemMsg").textContent = "Connected ✓"; lemCoursesView(d); });
     $("#lemGo").onclick = async () => {
       const req = { site: $("#lemSite").value.trim() };
       if (mode === "pw"){ req.username = $("#lemUser").value.trim(); req.password = $("#lemPw").value; }

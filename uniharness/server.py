@@ -469,7 +469,8 @@ def create_app(cfg: Config, make_llm, make_brain=None, managed: bool = False) ->
             if body.get("token"):
                 tok = body["token"].strip()
             elif body.get("sso"):
-                tok = token_from_sso_link(body["sso"])
+                pend = lemida().state.get("sso") or {}
+                tok = token_from_sso_link(body["sso"], pend.get("site"), pend.get("passport"))
             elif body.get("username") and body.get("password"):  # used once to get a token; never stored
                 import httpx
 
@@ -484,6 +485,39 @@ def create_app(cfg: Config, make_llm, make_brain=None, managed: bool = False) ->
             raise HTTPException(400, str(e))
         except Exception as e:
             raise HTTPException(502, f"Couldn't reach {site}: {e}")
+
+    @app.post("/api/lemida/sso/start")
+    async def lemida_sso_start(request: Request):
+        """One-click sign-in: remember a fresh passport, make sure moodlemobile:// links come back to us, open the login."""
+        import secrets
+        import sys as _sys
+
+        from .moodle import install_url_handler, normalise_site
+
+        body = await request.json()
+        L = lemida()
+        site = normalise_site(body.get("site") or L.state.get("site") or "https://lemida.biu.ac.il")
+        passport = secrets.token_hex(8)
+        L.state["sso"] = {"site": site, "passport": passport, "started": __import__("time").time()}
+        L.save()
+        handler = install_url_handler(_sys.executable) if body.get("install", True) else {"ok": False, "reason": "skipped"}
+        return {"launch_url": sso_launch_url(site, passport), "handler": handler}
+
+    @app.post("/api/lemida/sso-callback")
+    async def lemida_sso_callback(request: Request):
+        import asyncio
+
+        if request.client and request.client.host not in ("127.0.0.1", "::1", "localhost", "testclient"):
+            raise HTTPException(403, "local only")
+        body = await request.json()
+        L = lemida()
+        pend = L.state.get("sso") or {}
+        try:
+            tok = token_from_sso_link(body.get("url", ""), pend.get("site"), pend.get("passport"))
+            st = await asyncio.to_thread(L.connect, pend.get("site") or "https://lemida.biu.ac.il", tok)
+        except MoodleError as e:
+            raise HTTPException(400, str(e))
+        return st
 
     @app.delete("/api/lemida")
     def lemida_disconnect():

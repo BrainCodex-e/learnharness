@@ -93,3 +93,31 @@ def test_server_flow(cfg, fake, tmp_path):
         time.sleep(0.05)
     assert j["status"] == "done" and "3 new file" in j["message"]
     assert c.get("/api/deadlines").json()[0]["title"] == "HW 2: Convolution"
+
+
+def test_one_click_sso(cfg, fake, tmp_path, monkeypatch):
+    import base64
+    import hashlib
+
+    from uniharness.llm import FakeLLM
+    from uniharness.server import create_app
+
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path / "home")
+    client, _ = fake
+    app = create_app(cfg, lambda: FakeLLM([]))
+    app.state.lemida_client["c"] = client
+    c = TestClient(app)
+    d = c.post("/api/lemida/sso/start", json={"site": "https://lemida.test"}).json()
+    assert "launch.php" in d["launch_url"] and "urlscheme=moodlemobile" in d["launch_url"]
+    passport = dict(x.split("=") for x in d["launch_url"].split("?")[1].split("&"))["passport"]
+    desktop = tmp_path / "home/.local/share/applications/uniharness-moodle.desktop"
+    assert desktop.exists() and "lemida-callback %u" in desktop.read_text()
+    # a link signed for another sign-in is refused
+    bad = "moodlemobile://token=" + base64.b64encode(b"deadbeef:::TOKEN123").decode()
+    assert c.post("/api/lemida/sso-callback", json={"url": bad}).status_code == 400
+    sig = hashlib.md5(("https://lemida.test" + passport).encode()).hexdigest()
+    good = "moodlemobile://token=" + base64.b64encode(f"{sig}:::TOKEN123:::priv".encode()).decode()
+    r = c.post("/api/lemida/sso-callback", json={"url": good})
+    assert r.status_code == 200 and r.json()["user"] == "Erez Student"
+    assert c.get("/api/lemida").json()["connected"]

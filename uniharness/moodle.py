@@ -78,8 +78,11 @@ def token_from_password(site: str, username: str, password: str, client: httpx.C
     raise MoodleError(err)
 
 
-def token_from_sso_link(link: str) -> str:
-    """moodlemobile://token=BASE64(signature:::token[:::privatetoken]) -> token."""
+def token_from_sso_link(link: str, site: str | None = None, passport: str | None = None) -> str:
+    """moodlemobile://token=BASE64(signature:::token[:::privatetoken]) -> token.
+
+    With the passport we sent, the signature is checked (md5(siteurl + passport)), so a link that didn't come from
+    this sign-in can't plant a token."""
     m = re.search(r"token=([A-Za-z0-9+/=_-]+)", link.strip())
     if not m:
         raise MoodleError("That doesn't look like a moodlemobile://token=… link.")
@@ -91,7 +94,44 @@ def token_from_sso_link(link: str) -> str:
     parts = dec.split(":::")
     if len(parts) < 2 or not parts[1]:
         raise MoodleError("Couldn't find a token in that link.")
+    if site and passport:
+        import hashlib
+
+        base = normalise_site(site)
+        ok = {hashlib.md5((u + passport).encode()).hexdigest() for u in (base, base + "/", base.replace("https://", "http://"))}
+        if parts[0] not in ok:
+            raise MoodleError("That sign-in link doesn't match the sign-in UniHarness started. Start it again from the app.")
     return parts[1]
+
+
+# --------------------------------------------------------------------------- one-click SSO on Linux
+DESKTOP_NAME = "uniharness-moodle.desktop"
+
+
+def install_url_handler(python: str) -> dict:
+    """Register UniHarness as the handler for moodlemobile:// links (Linux desktops), so the token that Lemida's
+    single sign-on hands to "the Moodle app" comes straight back here."""
+    import platform
+    import shutil
+    import subprocess
+
+    if platform.system() != "Linux":
+        return {"ok": False, "reason": f"automatic sign-in hand-off isn't set up for {platform.system()} yet: paste the link instead"}
+    apps = Path.home() / ".local/share/applications"
+    apps.mkdir(parents=True, exist_ok=True)
+    (apps / DESKTOP_NAME).write_text(
+        "[Desktop Entry]\nType=Application\nName=UniHarness (Lemida sign-in)\n"
+        f"Exec={python} -m uniharness lemida-callback %u\nMimeType=x-scheme-handler/moodlemobile;\nNoDisplay=true\nTerminal=false\n",
+        encoding="utf-8")
+    done = []
+    for cmd in (["xdg-mime", "default", DESKTOP_NAME, "x-scheme-handler/moodlemobile"], ["update-desktop-database", str(apps)]):
+        if shutil.which(cmd[0]):
+            try:
+                subprocess.run(cmd, timeout=15, capture_output=True)
+                done.append(cmd[0])
+            except Exception:
+                pass
+    return {"ok": "xdg-mime" in done, "reason": "" if "xdg-mime" in done else "xdg-mime not found: paste the link instead"}
 
 
 class Moodle:
@@ -340,9 +380,9 @@ def upcoming_deadlines(learner, days: int = 21, course: str | None = None) -> li
     return sorted(out, key=lambda d: d["due"])
 
 
-def sso_launch_url(site: str) -> str:
+def sso_launch_url(site: str, passport: str | None = None) -> str:
     return f"{normalise_site(site)}/admin/tool/mobile/launch.php?" + urlencode(
-        {"service": SERVICE, "passport": str(int(time.time())), "urlscheme": "moodlemobile"})
+        {"service": SERVICE, "passport": passport or str(int(time.time())), "urlscheme": "moodlemobile"})
 
 
 def parse_query(url: str) -> dict:

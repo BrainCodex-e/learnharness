@@ -3,6 +3,7 @@
     uniharness              start the web app (http://localhost:8765)
     uniharness cli          chat in the terminal instead
     uniharness agents       show which agents are installed / signed in
+    (uniharness lemida-callback <moodlemobile://…> is run by your desktop after Lemida's sign-in)
 
 The tutor can run on any agent: Claude Code (default), Codex, Gemini CLI, a custom MCP-capable
 agent, an OpenAI-compatible endpoint (incl. local models), or an Anthropic API key.
@@ -21,7 +22,8 @@ def main(argv: list[str] | None = None) -> None:
     from .config import Config
 
     ap = argparse.ArgumentParser(prog="uniharness", description="Personal teaching agent for your courses.")
-    ap.add_argument("mode", nargs="?", default="web", choices=["web", "cli", "agents"])
+    ap.add_argument("mode", nargs="?", default="web", choices=["web", "cli", "agents", "lemida-callback"])
+    ap.add_argument("link", nargs="?", help=argparse.SUPPRESS)
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--agent", choices=list(B.AGENTS), help="override the agent for this run")
@@ -31,6 +33,8 @@ def main(argv: list[str] | None = None) -> None:
 
     cfg = Config()
     cfg.ensure_dirs()
+    if args.mode == "lemida-callback":
+        sys.exit(lemida_callback(cfg, args.link or ""))
     settings = B.load_settings(cfg)
     if args.agent:
         settings["agent"] = args.agent
@@ -70,6 +74,9 @@ def main(argv: list[str] | None = None) -> None:
     from .server import create_app
 
     app = create_app(cfg, make_llm, make_brain, managed=not args.fake)
+    from .store import write_json
+
+    write_json(cfg.data_dir / "server.json", {"host": args.host, "port": args.port})  # for the Lemida sign-in hand-off
     url = f"http://{args.host}:{args.port}"
     st = B.agent_status(cfg, settings["agent"], settings)
     print(f"UniHarness running at {url}  ·  data in {cfg.data_dir}  ·  agent: {st['label']} ({st['plan']})")
@@ -81,6 +88,29 @@ def main(argv: list[str] | None = None) -> None:
         except Exception:
             pass
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+
+
+def lemida_callback(cfg, link: str) -> int:
+    """Your browser opened a moodlemobile:// link after Lemida's sign-in: hand it to the running app."""
+    import shutil
+    import subprocess
+
+    import httpx
+
+    from .store import read_json
+
+    srv = read_json(cfg.data_dir / "server.json", {"host": "127.0.0.1", "port": 8765})
+    host = "127.0.0.1" if srv.get("host") in ("0.0.0.0", "", None) else srv["host"]
+    try:
+        r = httpx.post(f"http://{host}:{srv.get('port', 8765)}/api/lemida/sso-callback", json={"url": link}, timeout=60)
+        ok = r.status_code == 200
+        msg = f"Connected as {r.json().get('user', '')} ✓ Back to UniHarness." if ok else r.json().get("detail", r.text)
+    except Exception as e:
+        ok, msg = False, f"UniHarness isn't running ({e}). Start it and try again."
+    print(msg)
+    if shutil.which("notify-send"):
+        subprocess.run(["notify-send", "UniHarness · Lemida", msg], timeout=10)
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":
