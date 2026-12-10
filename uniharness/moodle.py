@@ -64,11 +64,11 @@ def normalise_site(url: str) -> str:
 
 def token_from_password(site: str, username: str, password: str, client: httpx.Client | None = None) -> str:
     c = client or httpx.Client(timeout=30, follow_redirects=True)
-    r = c.post(f"{normalise_site(site)}/login/token.php", data={"username": username, "password": password, "service": SERVICE})
-    try:
-        d = r.json()
-    except ValueError:
-        raise MoodleError("The site didn't answer like a Moodle server. Check the address.")
+    r = c.post(f"{normalise_site(site)}/login/token.php", data={"username": username, "password": password, "service": SERVICE},
+               headers={"User-Agent": UA})
+    d = _json_or_none(r)
+    if d is None:
+        raise MoodleError("The site didn't answer like a Moodle server: " + describe_page(r))
     if d.get("token"):
         return d["token"]
     err = d.get("error") or d.get("errorcode") or "login failed"
@@ -139,6 +139,33 @@ def install_url_handler(python: str, data_dir: str | None = None) -> dict:
     return {"ok": "xdg-mime" in done, "reason": "" if "xdg-mime" in done else "xdg-mime not found: paste the link instead"}
 
 
+UA = "Mozilla/5.0 (Linux) UniHarness MoodleMobile"
+
+
+def _json_or_none(r):
+    try:
+        return r.json()
+    except ValueError:
+        return None
+
+
+def describe_page(r, token: str = "") -> str:
+    """Explain a non-JSON answer: where we ended up, the page title, any redirects (token blanked out)."""
+    hide = lambda u: str(u).replace(token, "•••") if token else str(u)  # noqa: E731
+    hops = [f"{h.status_code} → {hide(h.headers.get('location', ''))}" for h in r.history]
+    m = re.search(r"<title[^>]*>(.*?)</title>", r.text[:20000], re.S | re.I)
+    title = html.unescape(m.group(1)).strip()[:80] if m else ""
+    final = hide(re.sub(r"wstoken=[^&]+", "wstoken=•••", str(r.url)))
+    hint = ""
+    low = (final + " " + title + " " + r.text[:3000]).lower()
+    if any(k in low for k in ("login", "signin", "sign in", "saml", "microsoftonline", "adfs", "התחבר")):
+        hint = " It landed on a sign-in page: the web-service address seems to sit behind the university login."
+    elif "maintenance" in low or "תחזוקה" in low:
+        hint = " The site looks like it's in maintenance."
+    return (f"got a web page instead of data (HTTP {r.status_code}, {r.headers.get('content-type', '?')}, page '{title or 'no title'}', "
+            f"at {final}{', redirects: ' + '; '.join(hops) if hops else ''}).{hint}")
+
+
 class Moodle:
     def __init__(self, site: str, token: str, client: httpx.Client | None = None):
         self.site, self.token = normalise_site(site), token
@@ -146,13 +173,15 @@ class Moodle:
         self._info: dict | None = None
 
     def call(self, fn: str, **params):
-        body = urlencode([("wstoken", self.token), ("wsfunction", fn), ("moodlewsrestformat", "json"), *_flat(params)])
-        r = self.c.post(f"{self.site}/webservice/rest/server.php", content=body,
-                        headers={"Content-Type": "application/x-www-form-urlencoded"})
-        try:
-            d = r.json()
-        except ValueError:
-            raise MoodleError(f"{fn}: the site returned something that isn't JSON (HTTP {r.status_code})")
+        pairs = [("wstoken", self.token), ("wsfunction", fn), ("moodlewsrestformat", "json"), *_flat(params)]
+        url = f"{self.site}/webservice/rest/server.php"
+        r = self.c.post(url, content=urlencode(pairs), headers={"Content-Type": "application/x-www-form-urlencoded", "User-Agent": UA})
+        d = _json_or_none(r)
+        if d is None:  # some gateways mangle POSTs: Moodle accepts the same call as a GET
+            r = self.c.get(url, params=pairs, headers={"User-Agent": UA})
+            d = _json_or_none(r)
+        if d is None:
+            raise MoodleError(f"{fn}: {describe_page(r, self.token)}")
         if isinstance(d, dict) and d.get("exception"):
             code = d.get("errorcode", "")
             if code in ("invalidtoken", "accessexception"):
@@ -210,7 +239,7 @@ class Moodle:
     def download(self, url: str) -> bytes:
         u = url.replace("/pluginfile.php", "/webservice/pluginfile.php") if "/webservice/pluginfile.php" not in url else url
         sep = "&" if "?" in u else "?"
-        with self.c.stream("GET", f"{u}{sep}token={self.token}") as r:
+        with self.c.stream("GET", f"{u}{sep}token={self.token}", headers={"User-Agent": UA}) as r:
             if r.status_code != 200:
                 raise MoodleError(f"download failed (HTTP {r.status_code})")
             buf = bytearray()
@@ -260,7 +289,14 @@ class Lemida:
 
     def connect(self, site: str, token: str) -> dict:
         m = Moodle(site, token, self.client)
-        info = m.info()
+        try:
+            info = m.info()
+        except MoodleError:
+            self.state.setdefault("sso", {})["failed_token"] = token  # kept locally so `uniharness lemida-debug` can check it
+            self.state["sso"]["site"] = m.site
+            self.save()
+            raise
+        self.state.pop("sso", None)
         self.state = {"site": m.site, "token": token, "user": info.get("fullname", ""), "sitename": html.unescape(info.get("sitename", "")),
                       "userid": info.get("userid"), "mapping": self.state.get("mapping", {}), "files": self.state.get("files", {}),
                       "connected_at": time.time()}
@@ -392,3 +428,30 @@ def sso_launch_url(site: str, passport: str | None = None) -> str:
 
 def parse_query(url: str) -> dict:
     return dict(parse_qsl(urlparse(url).query))
+
+
+def debug_report(cfg, client: httpx.Client | None = None) -> str:
+    """`uniharness lemida-debug`: what does Lemida's web-service address answer? (token blanked out; safe to share)"""
+    L = Lemida(cfg, client)
+    tok = L.state.get("token") or (L.state.get("sso") or {}).get("failed_token")
+    site = L.state.get("site") or (L.state.get("sso") or {}).get("site") or DEFAULT_SITE
+    c = client or httpx.Client(timeout=30, follow_redirects=True)
+    lines = [f"site: {site}", f"have a key: {'yes' if tok else 'no (sign in from the app first)'}"]
+    tests = [("GET", f"{site}/login/token.php?service={SERVICE}", None),
+             ("GET", f"{site}/webservice/rest/server.php?wsfunction=core_webservice_get_site_info&moodlewsrestformat=json&wstoken={tok or 'x'}", None),
+             ("POST", f"{site}/webservice/rest/server.php", {"wstoken": tok or "x", "wsfunction": "core_webservice_get_site_info", "moodlewsrestformat": "json"}),
+             ("GET", f"{site}/lib/ajax/service-nologin.php", None)]
+    for method, url, data in tests:
+        try:
+            r = c.request(method, url, data=data, headers={"User-Agent": UA})
+            j = _json_or_none(r)
+            shown = re.sub(r"wstoken=[^&]+", "wstoken=•••", url)
+            if j is not None:
+                j = {k: v for k, v in j.items() if k in ("errorcode", "error", "exception", "message", "sitename", "release", "version")} if isinstance(j, dict) else str(j)[:120]
+                lines.append(f"{method} {shown}\n   → HTTP {r.status_code} JSON {j}")
+            else:
+                lines.append(f"{method} {shown}\n   → {describe_page(r, tok or '')}")
+        except Exception as e:
+            lines.append(f"{method} {url.split('?')[0]}\n   → failed: {e}")
+    return "\n".join(lines)
+

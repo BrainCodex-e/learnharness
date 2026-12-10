@@ -3,6 +3,7 @@
     uniharness              start the web app (http://localhost:8765)
     uniharness cli          chat in the terminal instead
     uniharness agents       show which agents are installed / signed in
+    uniharness lemida-debug check what Lemida's web-service address answers (safe to share: the key is hidden)
     (uniharness lemida-callback <moodlemobile://…> is run by your desktop after Lemida's sign-in)
 
 The tutor can run on any agent: Claude Code (default), Codex, Gemini CLI, a custom MCP-capable
@@ -22,7 +23,7 @@ def main(argv: list[str] | None = None) -> None:
     from .config import Config
 
     ap = argparse.ArgumentParser(prog="uniharness", description="Personal teaching agent for your courses.")
-    ap.add_argument("mode", nargs="?", default="web", choices=["web", "cli", "agents", "lemida-callback"])
+    ap.add_argument("mode", nargs="?", default="web", choices=["web", "cli", "agents", "lemida-callback", "lemida-debug"])
     ap.add_argument("link", nargs="?", help=argparse.SUPPRESS)
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--host", default="127.0.0.1")
@@ -35,6 +36,11 @@ def main(argv: list[str] | None = None) -> None:
     cfg.ensure_dirs()
     if args.mode == "lemida-callback":
         sys.exit(lemida_callback(cfg, args.link or ""))
+    if args.mode == "lemida-debug":
+        from .moodle import debug_report
+
+        print(debug_report(cfg))
+        return
     settings = B.load_settings(cfg)
     if args.agent:
         settings["agent"] = args.agent
