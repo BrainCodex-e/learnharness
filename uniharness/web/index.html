@@ -65,7 +65,17 @@ select{width:100%;font:inherit;font-size:14.5px;padding:7px 9px;border-radius:9p
 .pill{display:inline-block;font-size:12.5px;padding:2px 9px;border-radius:99px;background:var(--bg);border:1px solid var(--line)}
 .pill.warn{background:var(--warn-soft);border-color:transparent;color:var(--warn)}
 .hist{list-style:none;margin:0;padding:0;font-size:13.5px}
-.hist li{padding:5px 8px;border-radius:8px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
+.hist li{padding:5px 8px;border-radius:8px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted);display:flex;align-items:center;gap:6px}
+.hist li .ht{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.hist li .hc{font-size:10.5px;border-radius:99px;padding:0 6px;flex:none;max-width:84px;overflow:hidden;text-overflow:ellipsis;border:1px solid var(--line)}
+.hist li .hm{border:0;background:none;color:var(--muted);cursor:pointer;padding:0 2px;font-size:14px;visibility:hidden;flex:none}
+.hist li:hover .hm,.hist li.cur .hm{visibility:visible}
+#histFilter{border:1px solid var(--line);border-radius:7px;background:var(--bg);color:var(--muted);font-size:11.5px;padding:1px 4px;max-width:130px;text-transform:none;letter-spacing:0}
+.hmenu{position:fixed;z-index:60;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.18);padding:6px;min-width:180px;max-height:60vh;overflow:auto}
+.hmenu button{display:block;width:100%;text-align:left;border:0;background:none;color:var(--ink);padding:6px 8px;border-radius:7px;cursor:pointer;font:inherit;font-size:13.5px}
+.hmenu button:hover{background:var(--bg)}
+.cdlg .opt{display:block;width:100%;text-align:left;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);padding:10px 12px;margin:7px 0;cursor:pointer;font:inherit}
+.cdlg .opt:hover{border-color:var(--accent)} .cdlg .opt b{display:block;margin-bottom:2px} .cdlg .opt span{color:var(--muted);font-size:13px}
 .hist li:hover{background:var(--bg);color:var(--ink)}
 .hist li.cur{background:var(--accent-soft);color:var(--ink)}
 .muted{color:var(--muted);font-size:13.5px}
@@ -487,7 +497,7 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-
     <div class="sec">
       <h4>Course <span><a id="lemidaLink" title="Connect Bar-Ilan Lemida (Moodle): files and deadlines sync automatically">🎓 Lemida</a> · <a id="uploadLink" title="Add lecture PDFs, homework, photos">+ files</a></span></h4>
       <select id="courseSel"></select>
-      <a id="glossLink" class="muted" style="font-size:12.5px;cursor:pointer;display:inline-block;margin-top:5px" title="Hebrew ↔ English terms for this course">🔤 terms</a>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:5px;font-size:12.5px"><a id="glossLink" class="muted" style="cursor:pointer" title="Hebrew ↔ English terms for this course">🔤 terms</a><a id="lockLink" class="muted" style="cursor:pointer"></a></div>
       <input type="file" id="uploadInput" multiple hidden>
     </div>
 
@@ -523,8 +533,8 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-
       <div id="prog"></div>
     </div>
 
-    <div class="sec">
-      <h4>History</h4>
+    <div class="sec" id="histSec">
+      <h4>History <select id="histFilter" title="Which sessions to show"></select></h4>
       <ul class="hist" id="hist"></ul>
     </div>
 
@@ -609,6 +619,13 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-
     <div id="partsOut"></div>
   </div>
 </div>
+
+<dialog id="courseDlg" class="cdlg" style="width:min(480px,92vw)">
+  <b id="cdTitle"></b>
+  <p class="muted" id="cdSub" style="margin:4px 0 4px;font-size:13px"></p>
+  <div id="cdOpts"></div>
+  <div class="row"><button class="btn" id="cdCancel">Cancel</button></div>
+</dialog>
 
 <dialog id="glossDlg">
   <div style="display:flex;justify-content:space-between;align-items:center"><b>🔤 Terms · עברית ↔ English</b><span class="muted" id="glossCourse"></span></div>
@@ -915,10 +932,34 @@ function tickTimer(){
 setInterval(tickTimer, 20000);
 
 async function loadHistory(){
-  const list = await (await fetch("/api/sessions")).json();
-  $("#hist").innerHTML = list.slice(0, 25).map(s =>
-    `<li data-id="${s.id}" class="${s.id === state.sid ? "cur" : ""}" title="${esc(s.title)}">${s.ended ? "" : "• "}${mathTitle(s.title)}</li>`).join("");
-  document.querySelectorAll("#hist li").forEach(li => li.onclick = () => openSession(li.dataset.id));
+  const list = await (await fetch("/api/sessions?limit=200")).json();
+  const f = $("#histFilter"), cur = (state.st || {}).course;
+  let want = localStorage.getItem("uh_histf") || "all";
+  const cs = ((state.st || {}).courses || []);
+  f.innerHTML = `<option value="all">all courses</option><option value="here">this course</option>` + cs.map(c => `<option value="${esc(c.slug)}">${esc(c.name)}</option>`).join("");
+  if (![...f.options].some(o => o.value === want)) want = "all";
+  f.value = want;
+  const show = want === "all" ? list : list.filter(s => s.course === (want === "here" ? cur : want));
+  $("#hist").innerHTML = show.slice(0, 40).map(s => {
+    const h = hueOf(s.course || "none");
+    return `<li data-id="${s.id}" class="${s.id === state.sid ? "cur" : ""}" title="${esc(s.title)} · ${esc(cname(s.course))}"><span class="ht">${s.ended ? "" : "• "}${mathTitle(s.title)}</span>${want === "all" || want === "here" ? `<span class="hc" style="color:hsl(${h},55%,45%);border-color:hsl(${h},45%,75%)">${esc(cname(s.course))}</span>` : ""}<button class="hm" title="Move to another course">⇄</button></li>`;
+  }).join("") || `<li class="muted" style="cursor:default">No sessions here yet</li>`;
+  document.querySelectorAll("#hist li[data-id]").forEach(li => {
+    li.onclick = e => { if (e.target.closest(".hm")) return; openSession(li.dataset.id); };
+    li.querySelector(".hm").onclick = () => histMenu(li.dataset.id, li, li.querySelector(".ht").textContent);
+  });
+}
+$("#histFilter").onclick = e => e.stopPropagation();
+$("#histFilter").onchange = () => { localStorage.setItem("uh_histf", $("#histFilter").value); loadHistory(); };
+function histMenu(sid, anchor, title){  // pick a course to move a session to
+  document.querySelectorAll(".hmenu").forEach(x => x.remove());
+  const m = document.createElement("div"); m.className = "hmenu";
+  const cs = ((state.st || {}).courses || []);
+  m.innerHTML = `<div class="muted" style="font-size:11.5px;padding:2px 8px 4px">Move to…</div>` + cs.map(c => `<button data-c="${esc(c.slug)}">${esc(c.name)}</button>`).join("");
+  document.body.appendChild(m);
+  const r = anchor.getBoundingClientRect(); m.style.left = Math.min(r.left, innerWidth - 220) + "px"; m.style.top = Math.min(r.bottom + 4, innerHeight - m.offsetHeight - 8) + "px";
+  m.querySelectorAll("[data-c]").forEach(b => b.onclick = async () => { m.remove(); if (await courseChoice(b.dataset.c, { title }) === "move") moveSession(sid, b.dataset.c); });
+  setTimeout(() => document.addEventListener("click", function off(e){ if (!m.contains(e.target)){ m.remove(); document.removeEventListener("click", off); } }), 0);
 }
 async function loadSkills(){
   const ORDER = ["teach-me","homework","practice","mock-exam","grill-me","verify","quick","unstuck","research","explain-lecture","exam-plan","code-training","flashcards","feynman","intuition","cheatsheet"];
@@ -1061,8 +1102,55 @@ $("#courseSel").onchange = async e => {
     if (!name){ e.target.value = state.st.course || ""; return; }
     return send(`/course ${name}`);
   }
-  if (v) send(`/course ${v}`);
+  if (!v) return;
+  const st = state.st || {};
+  const talked = !!$("#thread").querySelector(".msg.user:not(.cmd)");
+  if (!talked || !st.course || st.course === "general"){ return send(`/course ${v}`); }  // empty session, or out of General: just file it there
+  e.target.value = st.course;
+  const ch = await courseChoice(v, { here: true });
+  if (ch === "move") return moveSession(state.sid, v);
+  if (ch === "switch") return send(`/course ${v}`);
+  if (ch === "new"){ state.st.course = v; return newSession(); }
 };
+const cname = slug => (((state.st || {}).courses || []).find(c => c.slug === slug) || { name: slug || "no course" }).name;
+function courseChoice(to, { here = false, title = "" } = {}){
+  return new Promise(ok => {
+    const d = $("#courseDlg"), from = cname((state.st || {}).course);
+    $("#cdTitle").textContent = here ? `Go to ${cname(to)}?` : `Move “${title}” to ${cname(to)}?`;
+    $("#cdSub").textContent = here ? `This session has been filed under ${from}.` : "";
+    const opts = here ? [
+      ["new", `Start a new session in ${cname(to)}`, `This one stays in ${from}. Usually what you want.`],
+      ["move", `Move this whole session to ${cname(to)}`, `It was filed in the wrong place: everything learned in it goes to ${cname(to)}.`],
+      ["switch", `Continue here, but in ${cname(to)} from now on`, `What you learned so far stays in ${from}.`]]
+      : [["move", `Move it to ${cname(to)}`, "The session, what it taught (memories) and your progress from it."]];
+    $("#cdOpts").innerHTML = opts.map(([k, a, b]) => `<button class="opt" data-k="${k}"><b>${esc(a)}</b><span>${esc(b)}</span></button>`).join("");
+    const done = k => { d.close(); ok(k); };
+    $("#cdOpts").querySelectorAll(".opt").forEach(b => b.onclick = () => done(b.dataset.k));
+    $("#cdCancel").onclick = () => done(null); d.onclose = () => ok(null);
+    d.showModal();
+  });
+}
+async function moveSession(sid, to){
+  const r = await fetch(`/api/sessions/${sid}/course`, { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ course: to }) });
+  if (!r.ok){ alert((await r.json()).detail || "Could not move it"); return; }
+  const d = await r.json();
+  if (sid === state.sid){ const p = await (await fetch(`/api/sessions/${sid}`)).json(); applyState(p.state); }
+  else loadHistory();
+  flash(`Moved to ${cname(to)}${d.moved ? ` · ${d.moved} memories came along` : ""}`);
+}
+function flash(t){ let f = $("#uhFlash"); if (!f){ f = document.createElement("div"); f.id = "uhFlash"; f.className = "bfire"; f.style.cssText = "position:fixed;top:14px;z-index:50"; document.body.appendChild(f); }
+  f.textContent = t; f.classList.add("on"); clearTimeout(f._t); f._t = setTimeout(() => f.classList.remove("on"), 3200); }
+/* 🔒 who decides the course: you (default) or the tutor too */
+async function renderLock(on){
+  if (on === undefined) on = (await (await fetch("/api/settings")).json()).course_lock;
+  state.courseLock = on;
+  $("#lockLink").textContent = on ? "🔒 you choose the course" : "🔓 tutor may switch it";
+  $("#lockLink").title = on ? "The tutor never changes the course by itself; it only suggests. Click to let it switch." : "The tutor may switch or create courses when the topic changes. Click to lock.";
+}
+$("#lockLink").onclick = async () => renderLock((await (await fetch("/api/settings", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ course_lock: !state.courseLock }) })).json()).course_lock);
+renderLock();
+$("#courseBadge").style.cursor = "pointer"; $("#courseBadge").title = "Move this session to another course";
+$("#courseBadge").onclick = () => histMenu(state.sid, $("#courseBadge"), (state.st || {}).title || "this session");
 $("#uploadLink").onclick = () => {
   if (!state.st?.course){ alert("Pick or create a course first."); return; }
   $("#uploadInput").click();

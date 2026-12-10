@@ -84,3 +84,20 @@ def test_new_session_wraps_previous_via_server(cfg):
             break
         time.sleep(0.05)
     assert any("summary" in x for x in brain.calls)
+
+
+def test_course_lock_blocks_tutor_switching(cfg):
+    from uniharness.tools.session_tools import t_set_course
+    from uniharness.tools import ToolContext
+
+    a = Agent(cfg, FakeLLM([[{"type": "text", "text": "hi"}]]), brain_llm=StubBrainLLM())
+    a.materials.create("Signals")
+    a.materials.create("Optics")
+    a.session.course = "signals"
+    ctx = ToolContext(cfg=cfg, session=a.session, learner=a.learner, materials=a.materials, skills={}, llm=None, brain=a.brain)
+    assert cfg.course_locked()  # default: you decide
+    r = t_set_course({"course": "optics"}, ctx)
+    assert a.session.course == "signals" and "locked" in r.content
+    cfg.set_course_lock(False)
+    t_set_course({"course": "optics"}, ctx)
+    assert a.session.course == "optics"

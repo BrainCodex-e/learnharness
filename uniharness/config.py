@@ -62,6 +62,23 @@ class Config:
         return self.data_dir / "profile.yaml"
 
     @property
+    def settings_path(self) -> Path:
+        return self.data_dir / "settings.json"
+
+    def course_locked(self) -> bool:
+        """You decide which course a session is in. Default on: the tutor may suggest, never switch by itself."""
+        from .store import read_json
+
+        return bool(read_json(self.settings_path, {}).get("course_lock", True))
+
+    def set_course_lock(self, on: bool) -> None:
+        from .store import read_json, write_json
+
+        d = read_json(self.settings_path, {})
+        d["course_lock"] = bool(on)
+        write_json(self.settings_path, d)
+
+    @property
     def brain_path(self) -> Path:
         return self.data_dir / "brain" / "graph.json"
 

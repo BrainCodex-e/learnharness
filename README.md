@@ -186,6 +186,12 @@ The bot runs from this computer (no server anywhere), and only answers the one c
 - **Reply language** is set by `language:` in your profile: `auto` (the tutor answers in whatever language you write in; this is the default), `Hebrew` or `English`. In Hebrew, the first time a technical term comes up, the tutor writes its English name next to it: התנגדות (resistance).
 - **🔤 terms** under the course picker is a Hebrew ↔ English glossary for each course, so the lecturer's Hebrew and the textbook's English line up. The tutor adds terms as you go (`glossary_add`) and uses them from then on. You can also add or remove terms yourself.
 
+## Courses: you decide
+
+- **🔒 Course lock** (under the course menu, on by default): the tutor never switches or creates a course by itself. It only mentions it in one line when a topic seems to belong elsewhere. Click it to let the tutor switch.
+- **Picking another course mid-session** asks what you mean: *start a new session there* (this one stays put), *move this whole session there* (it was filed wrong; its memories and progress move too), or *continue here in the new course from now on*.
+- **Moving old sessions:** in History, hover a session and click ⇄, or click the course badge at the top of a session. The History filter shows all courses, this course, or one course.
+
 ## Memory: one graph (graph RAG)
 
 **Fixing what's filed where.** Each memory is tagged with the course you were studying when it was taught. Switching a session to another course keeps the earlier teaching in the old course. To fix a mistake: in the brain view's colour key, click **manage** next to a course to see its memories grouped by lesson. Tick the ones that don't belong, then move them, remove them from the course, or delete them. You can also move a whole lesson at once. Clicking a single memory shows its course chips (✕ removes one) and *Move to…* / *Also belongs to…* menus.

@@ -13,6 +13,14 @@ def t_set_course(args, ctx: ToolContext) -> ToolResult:
         names = ", ".join(c["slug"] for c in ctx.materials.courses()) or "none yet"
         return ToolResult(f"No course matches '{args['course']}'. Existing: {names}. Use create_course.", is_error=True)
     old = ctx.session.course
+    if old == slug:
+        return ToolResult(f"Already in {slug}.", summary=slug)
+    if ctx.cfg.course_locked() and old:
+        name = (ctx.materials.meta(slug) or {}).get("name", slug)
+        return ToolResult(
+            f"Not switched: the learner locked the course (it stays {old}). If this really belongs in {name}, say so in one "
+            f"short line and let them decide: they can pick it from the course menu, or move this session there.",
+            summary="course is locked", )
     if old and old not in ("general", slug) and ctx.brain is not None and hasattr(ctx.llm, "structured"):
         import threading
 

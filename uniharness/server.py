@@ -95,8 +95,8 @@ def create_app(cfg: Config, make_llm, make_brain=None, managed: bool = False) ->
         return (WEB / "index.html").read_text(encoding="utf-8")
 
     @app.get("/api/sessions")
-    def sessions():
-        return Session.list(cfg.sessions_dir)
+    def sessions(limit: int = 30):
+        return Session.list(cfg.sessions_dir, limit=max(1, min(limit, 1000)))
 
     wrapping: set = set()
     wrap_lock = threading.Lock()
@@ -485,6 +485,17 @@ def create_app(cfg: Config, make_llm, make_brain=None, managed: bool = False) ->
         if course and not Materials(cfg.courses_dir).exists(course):
             raise HTTPException(404, "no such course")
         return {"changed": brain().set_courses([str(i) for i in body.get("ids") or []], action, course, body.get("from") or None)}
+
+    @app.get("/api/settings")
+    def settings_get():
+        return {"course_lock": cfg.course_locked()}
+
+    @app.post("/api/settings")
+    async def settings_set(request: Request):
+        body = await request.json()
+        if "course_lock" in body:
+            cfg.set_course_lock(bool(body["course_lock"]))
+        return {"course_lock": cfg.course_locked()}
 
     @app.post("/api/sessions/{sid}/course")
     async def session_course(sid: str, request: Request):

@@ -299,6 +299,10 @@ def t_list_courses(args, ctx: ToolContext) -> ToolResult:
 
 def t_create_course(args, ctx: ToolContext) -> ToolResult:
     slug = ctx.materials.create(args["name"], args.get("lecturer", ""), args.get("conventions", ""))
+    if ctx.cfg.course_locked() and ctx.session.course:
+        return ToolResult(f"Created course '{slug}', but the learner locked this session's course ({ctx.session.course}), so it "
+                          "was NOT made active. Tell them it exists; they can switch to it from the course menu.",
+                          summary=f"{slug} created", state_changed=True)
     ctx.session.course = slug
     return ToolResult(
         f"Created course '{slug}' and made it active. Materials go in data/courses/{slug}/materials/.",

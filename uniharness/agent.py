@@ -96,7 +96,11 @@ class Agent:
         if s.course:
             meta = self.materials.meta(s.course)
             dyn.append(f"\n# Active course: {meta.get('name', s.course)}" + (f" — lecturer: {meta['lecturer']}" if meta.get("lecturer") else ""))
-            if s.course == self.GENERAL:
+            if self.cfg.course_locked():
+                dyn.append(("This session is filed under General (no course picked). " if s.course == self.GENERAL else "")
+                           + "The learner controls which course this session is in (course lock on): never call set_course or "
+                           "create a course on your own. If the topic clearly belongs elsewhere, mention it in one line and let them move it.")
+            elif s.course == self.GENERAL:
                 dyn.append("This session is filed under General (no course picked). If the topic clearly belongs to one of their "
                            "courses, call set_course: the session's progress moves with it.")
             conv = self.materials.conventions(s.course).strip()
