@@ -121,3 +121,24 @@ def test_one_click_sso(cfg, fake, tmp_path, monkeypatch):
     r = c.post("/api/lemida/sso-callback", json={"url": good})
     assert r.status_code == 200 and r.json()["user"] == "Erez Student"
     assert c.get("/api/lemida").json()["connected"]
+
+
+def test_bot_wall_is_reported_not_bypassed(cfg):
+    from fastapi import FastAPI
+    from fastapi.responses import HTMLResponse, RedirectResponse
+
+    from uniharness.moodle import BotBlocked
+
+    app = FastAPI()
+    calls = []
+
+    @app.api_route("/webservice/rest/server.php", methods=["GET", "POST"])
+    def ws():
+        calls.append(1)
+        return RedirectResponse("https://validate.perfdrive.com/x/?ssc=lemida", 302)
+
+    c = TestClient(app, base_url="https://lemida.test", follow_redirects=False)
+    with pytest.raises(BotBlocked):
+        Lemida(cfg, c).connect("https://lemida.test", "T")
+    assert len(calls) == 1  # no second attempt against the bot wall
+    assert Lemida(cfg, c).status()["blocked"]

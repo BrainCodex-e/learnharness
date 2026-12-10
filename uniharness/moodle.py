@@ -38,6 +38,13 @@ class MoodleError(RuntimeError):
     pass
 
 
+class BotBlocked(MoodleError):
+    """The site's bot protection (e.g. a CAPTCHA gateway) answered instead of Moodle. We don't try to get around it."""
+
+
+BOT_MARKERS = ("captcha", "perfdrive", "radware", "bot manager", "cf-challenge", "are you a robot")
+
+
 def _flat(params: dict, prefix: str = "") -> list[tuple[str, str]]:
     """Moodle's REST format: arrays as key[0]=…, dicts as key[name]=…"""
     out = []
@@ -149,6 +156,17 @@ def _json_or_none(r):
         return None
 
 
+BOT_MSG = ("Lemida's bot protection (a CAPTCHA gateway) blocks programs from its data address, so UniHarness can't sync "
+           "directly. It won't try to get around that. Add files yourself (+ files, or the watched folder), or ask the Moodle "
+           "team whether student app access can be allowed.")
+
+
+def is_bot_wall(r) -> bool:
+    hops = " ".join(str(h.headers.get("location", "")) for h in r.history)
+    low = (str(r.url) + " " + str(r.headers.get("location", "")) + " " + hops + " " + r.text[:4000]).lower()
+    return any(m in low for m in BOT_MARKERS)
+
+
 def describe_page(r, token: str = "") -> str:
     """Explain a non-JSON answer: where we ended up, the page title, any redirects (token blanked out)."""
     hide = lambda u: str(u).replace(token, "•••") if token else str(u)  # noqa: E731
@@ -177,9 +195,13 @@ class Moodle:
         url = f"{self.site}/webservice/rest/server.php"
         r = self.c.post(url, content=urlencode(pairs), headers={"Content-Type": "application/x-www-form-urlencoded", "User-Agent": UA})
         d = _json_or_none(r)
+        if d is None and is_bot_wall(r):
+            raise BotBlocked(BOT_MSG)
         if d is None:  # some gateways mangle POSTs: Moodle accepts the same call as a GET
             r = self.c.get(url, params=pairs, headers={"User-Agent": UA})
             d = _json_or_none(r)
+            if d is None and is_bot_wall(r):
+                raise BotBlocked(BOT_MSG)
         if d is None:
             raise MoodleError(f"{fn}: {describe_page(r, self.token)}")
         if isinstance(d, dict) and d.get("exception"):
@@ -291,6 +313,10 @@ class Lemida:
         m = Moodle(site, token, self.client)
         try:
             info = m.info()
+        except BotBlocked:
+            self.state["blocked"] = time.time()
+            self.save()
+            raise
         except MoodleError:
             self.state.setdefault("sso", {})["failed_token"] = token  # kept locally so `uniharness lemida-debug` can check it
             self.state["sso"]["site"] = m.site
@@ -311,7 +337,8 @@ class Lemida:
     def status(self) -> dict:
         s = self.state
         return {"connected": self.connected, "site": s.get("site", DEFAULT_SITE), "user": s.get("user", ""), "sitename": s.get("sitename", ""),
-                "mapping": s.get("mapping", {}), "last_sync": s.get("last_sync"), "last_result": s.get("last_result")}
+                "mapping": s.get("mapping", {}), "last_sync": s.get("last_sync"), "last_result": s.get("last_result"),
+                "blocked": bool(s.get("blocked"))}
 
     def set_mapping(self, mapping: dict) -> None:
         """{moodle_course_id: uniharness_slug or "" (don't sync)}"""
@@ -322,6 +349,12 @@ class Lemida:
         """Pull files and deadlines for every mapped course. Returns {courses: {slug: [new files]}, deadlines, errors}."""
         with self._lock:
             m = self.api()
+            try:
+                m.info()
+            except BotBlocked:
+                self.state["blocked"] = time.time()  # no automatic retries against the bot wall
+                self.save()
+                raise
             mapping = self.state.get("mapping", {})
             seen = self.state.setdefault("files", {})
             result = {"files": {}, "deadlines": 0, "errors": []}

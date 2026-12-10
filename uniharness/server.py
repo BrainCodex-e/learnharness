@@ -590,7 +590,7 @@ def create_app(cfg: Config, make_llm, make_brain=None, managed: bool = False) ->
         _t.sleep(30)
         while True:
             L = lemida()
-            if L.connected and L.state.get("mapping") and _t.time() - (L.state.get("last_sync") or 0) > 6 * 3600:
+            if L.connected and not L.state.get("blocked") and L.state.get("mapping") and _t.time() - (L.state.get("last_sync") or 0) > 6 * 3600:
                 run_lemida_sync(jobs.start("Lemida sync (auto)", 1))
             _t.sleep(15 * 60)
 
