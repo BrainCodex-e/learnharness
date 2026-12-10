@@ -45,13 +45,32 @@ def create_app(cfg: Config, make_llm, make_brain=None, managed: bool = False) ->
         llm()
         return llm_holder["brain"]
 
+    backend_cache: dict = {}
+
+    def backend_for(kind: str | None):
+        """The default agent, or one picked for a single conversation (built once, then shared)."""
+        if not kind or not managed:
+            return llm()
+        from . import backends as B
+
+        if kind not in backend_cache:
+            s = B.load_settings(cfg)
+            b = B.make_backend(cfg, s, kind=kind, model=(s.get("model") or None) if kind == s["agent"] else "")
+            b.agent_label = B.AGENTS[kind]["label"]
+            backend_cache[kind] = b
+        return backend_cache[kind]
+
     def get_agent(sid: str) -> Agent:
         if sid not in agents:
             try:
                 sess = Session.load(cfg.sessions_dir, sid)
             except FileNotFoundError:
                 raise HTTPException(404, "session not found")
-            agents[sid] = Agent(cfg, llm(), sess, brain_llm())
+            try:
+                own = backend_for(sess.agent)
+            except Exception:
+                own = llm()  # that agent isn't usable any more: fall back to the default
+            agents[sid] = Agent(cfg, own, sess, brain_llm())
             locks[sid] = threading.Lock()
         return agents[sid]
 
@@ -877,9 +896,48 @@ def create_app(cfg: Config, make_llm, make_brain=None, managed: bool = False) ->
         B.save_settings(cfg, s)
         new_llm.agent_label = B.AGENTS[s["agent"]]["label"]
         llm_holder["llm"], llm_holder["brain"] = new_llm, new_brain
-        for a in agents.values():  # open sessions switch on their next message
-            a.llm, a.brain_llm = new_llm, new_brain
+        backend_cache.clear()
+        for a in agents.values():  # open sessions switch on their next message, unless you picked an agent for that one
+            a.brain_llm = new_brain
+            if a.session.agent:
+                try:
+                    a.llm = backend_for(a.session.agent)
+                except Exception:
+                    a.llm = new_llm
+            else:
+                a.llm = new_llm
         return {"ok": True}
+
+    @app.post("/api/sessions/{sid}/agent")
+    async def session_agent(sid: str, request: Request):
+        """Change the agent for this conversation only. The new agent gets the whole conversation so far."""
+        if not managed:
+            raise HTTPException(400, "agent switching is disabled in this mode")
+        body = await request.json()
+        kind = body.get("agent") or None
+        if kind and kind not in B.AGENTS:
+            raise HTTPException(400, "unknown agent")
+        a = get_agent(sid)
+        lk = locks[sid]
+        if not lk.acquire(blocking=False):
+            raise HTTPException(409, "Wait for the current reply to finish, then switch.")
+        try:
+            try:
+                new = backend_for(kind)
+            except Exception as e:
+                return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+            old_label = getattr(a.llm, "agent_label", None)
+            a.session.agent, a.llm = kind, new
+            label = getattr(new, "agent_label", None) or (B.AGENTS[kind]["label"] if kind else "default")
+            log, n = a.session.agent_log, len(a.session.messages)
+            if log and log[-1]["at"] == n:  # switched again before anyone spoke: one divider, from the original agent
+                old_label = log.pop().get("from", old_label)
+            if a.session.messages and label != old_label:
+                log.append({"at": n, "agent": label, "from": old_label})
+            a.session.save(cfg.sessions_dir)
+        finally:
+            lk.release()
+        return payload(a)
 
     @app.get("/api/skills")
     def skills():

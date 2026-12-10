@@ -74,6 +74,12 @@ select{width:100%;font:inherit;font-size:14.5px;padding:7px 9px;border-radius:9p
 .hmenu{position:fixed;z-index:60;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.18);padding:6px;min-width:180px;max-height:60vh;overflow:auto}
 .hmenu button{display:block;width:100%;text-align:left;border:0;background:none;color:var(--ink);padding:6px 8px;border-radius:7px;cursor:pointer;font:inherit;font-size:13.5px}
 .hmenu button:hover{background:var(--bg)}
+.agmenu button{display:flex;align-items:center;gap:8px}
+.agmenu button.on{background:var(--accent-soft);font-weight:600}
+.agmenu .dot{width:8px;height:8px;border-radius:50%;background:#cbd5e1;flex:none}
+.agmenu .dot.ok{background:#22c55e}
+.agdiv{display:flex;align-items:center;gap:10px;margin:14px 0;color:var(--muted);font-size:12.5px}
+.agdiv::before,.agdiv::after{content:"";flex:1;border-top:1px dashed var(--line)}
 .cdlg .opt{display:block;width:100%;text-align:left;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);padding:10px 12px;margin:7px 0;cursor:pointer;font:inherit}
 .cdlg .opt:hover{border-color:var(--accent)} .cdlg .opt b{display:block;margin-bottom:2px} .cdlg .opt span{color:var(--muted);font-size:13px}
 .hist li:hover{background:var(--bg);color:var(--ink)}
@@ -835,6 +841,7 @@ function renderTranscript(tr){
   const th = $("#thread"); th.innerHTML = "";
   if (!tr.length){ th.appendChild(emptyState()); return; }
   for (const m of tr){
+    if (m.role === "note"){ th.appendChild(agentDivider(m.text)); continue; }
     if (m.role === "user") userBubble(m.text, m.attachments);
     else {
       const b = aiBubble();
@@ -872,7 +879,7 @@ function applyState(st){
   $("#modeBadge").hidden = !st.skill; if (st.skill) $("#modeBadge").textContent = st.skill + " ✕";
   $("#probeBadge").hidden = st.phase !== "probe";
   $("#brainCount").textContent = (st.brain && st.brain.nodes) || 0;
-  if (st.agent) $("#agentName").textContent = st.agent;
+  if (st.agent){ $("#agentName").innerHTML = esc(st.agent) + (st.agent_own ? ' <span style="font-size:11px;opacity:.7">· this chat</span>' : ""); $("#agentBtn").title = st.agent_own ? `${st.agent} (picked for this conversation)` : `${st.agent} (default). Click to change it for this conversation`; }
   if (st.recall) onRecall(st.recall);
   if (st.flashcards) $("#fcCount").textContent = st.flashcards.due;
   renderUpcoming(st); renderExam(st.exam);
@@ -2755,7 +2762,39 @@ $("#agPreset").onchange = () => {
   const p = AG.info.endpoint_presets[$("#agPreset").value]; if (!p) return;
   $("#agBase").value = p.base_url; $("#agKeyEnv").value = p.api_key_env; if (p.model) $("#agOModel").value = p.model;
 };
-$("#agentBtn").onclick = openAgents;
+$("#agentBtn").onclick = e => { e.stopPropagation(); agentMenu(); };
+function agentDivider(text){
+  const d = document.createElement("div"); d.className = "agdiv";
+  d.innerHTML = `<span>🤖 ${esc(text)} · it has the whole conversation so far</span>`; return d;
+}
+async function agentMenu(){  // which agent answers in THIS conversation
+  document.querySelectorAll(".hmenu").forEach(x => x.remove());
+  const info = await (await fetch("/api/agents")).json();
+  const st = state.st || {}, def = info.agents.find(a => a.key === info.settings.agent) || { label:"default" };
+  const cur = st.agent_own ? st.agent_key : null;
+  const m = document.createElement("div"); m.className = "hmenu agmenu";
+  m.innerHTML = `<div class="muted" style="font-size:11.5px;padding:2px 8px 4px">Agent for this conversation</div>
+    <button data-a="" class="${cur ? "" : "on"}"><span class="dot ok"></span>Default · ${esc(def.label)}</button>
+    ${info.agents.filter(a => a.key !== info.settings.agent).map(a => `<button data-a="${a.key}" class="${cur === a.key ? "on" : ""}" ${a.ready ? "" : `title="${esc(a.detail || "not set up yet")}"`}><span class="dot ${a.ready ? "ok" : ""}"></span>${esc(a.label)}${a.ready ? "" : ` <span class="muted" style="font-size:11.5px">· not set up</span>`}</button>`).join("")}
+    <div style="border-top:1px solid var(--line);margin:4px 0"></div>
+    <button data-set="1">⚙ Default agent & settings…</button>`;
+  document.body.appendChild(m);
+  const r = $("#agentBtn").getBoundingClientRect();
+  m.style.left = Math.max(8, Math.min(r.left, innerWidth - 260)) + "px";
+  m.style.top = (r.bottom + 6 + m.offsetHeight > innerHeight ? r.top - m.offsetHeight - 6 : r.bottom + 6) + "px";
+  m.querySelector("[data-set]").onclick = () => { m.remove(); openAgents(); };
+  m.querySelectorAll("[data-a]").forEach(b => b.onclick = async () => {
+    m.remove();
+    const k = b.dataset.a || null; if ((k || null) === cur) return;
+    const res = await fetch(`/api/sessions/${state.sid}/agent`, { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ agent: k }) });
+    const d = await res.json();
+    if (!res.ok || d.ok === false){ flash("⚠ " + (d.error || d.detail || "Couldn't switch")); return; }
+    applyState(d.state);
+    if ($("#thread").querySelector(".msg")) $("#thread").appendChild(agentDivider(`Switched to ${d.state.agent}`));
+    flash(`This conversation now uses ${d.state.agent}`);
+  });
+  setTimeout(() => document.addEventListener("click", function off(e){ if (!m.contains(e.target)){ m.remove(); document.removeEventListener("click", off); } }), 0);
+}
 $("#agentCancel").onclick = () => $("#agentDlg").close();
 $("#agentSave").onclick = async () => {
   const body = { agent: AG.sel, model: $("#agModel").value.trim(), brain_agent: $("#agBrain").value,

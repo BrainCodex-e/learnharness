@@ -222,6 +222,20 @@ def explain_error(detail: str, agent_name: str = "Claude Code", login_hint: str 
     return detail[:800]
 
 
+def claude_handover(session, content: list[dict]) -> tuple[str | None, list[dict]]:
+    """Claude Code keeps its own copy of the conversation. Resume it only if it has seen every message so far; otherwise
+    (another agent answered in between, or the conversation started elsewhere) start fresh with the whole history."""
+    n_before = len(session.messages) - 1  # everything before the new user message
+    if session.sdk_session_id and session.sdk_synced == n_before:
+        return session.sdk_session_id, content
+    hist = render_history(session) if n_before > 0 else ""
+    if not hist:
+        return None, content
+    lead = {"type": "text", "text": "<conversation_so_far>\n" + hist + "\n</conversation_so_far>\n\n"
+            "Continue this conversation seamlessly; the learner's new message follows."}
+    return None, [lead] + list(content)
+
+
 def render_history(session, max_chars: int = 24000) -> str:
     """Earlier conversation as plain text, for stateless agents that get the whole context each turn."""
     lines = []

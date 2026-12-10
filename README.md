@@ -192,6 +192,12 @@ The bot runs from this computer (no server anywhere), and only answers the one c
 - **Picking another course mid-session** asks what you mean: *start a new session there* (this one stays put), *move this whole session there* (it was filed wrong; its memories and progress move too), or *continue here in the new course from now on*.
 - **Moving old sessions:** in History, hover a session and click ⇄, or click the course badge at the top of a session. The History filter shows all courses, this course, or one course.
 
+## Switching agents mid-conversation
+
+Click 🤖 at the top to pick which agent answers **in this conversation**: Claude Code, Codex, Gemini CLI, a local model, or the API. The new agent gets the whole conversation so far, including what the previous agent said and which tools it used, and a divider marks where the switch happened. Other conversations keep their own agent. *Default agent & settings…* in the same menu sets the agent for new conversations.
+
+Claude Code keeps its own copy of a conversation. If another agent answered in between, UniHarness starts it a fresh session with the full history instead of resuming its outdated copy.
+
 ## Presentations (`/present`)
 
 The tutor builds talks you'll actually give, like a final-project defence or a seminar, using Claude's presentation method. It agrees an outline with you first (one message per slide, titles that state the point, about 1.5–2 min per slide). Then it builds the slides with a theme picked for your topic, a visual on every slide (numbers, equations, steps, comparisons, real charts, your plots) and speaker notes. It checks that every slide fits and that the timing matches your talk length.

@@ -84,6 +84,10 @@ class SubscriptionBackend:
         import claude_agent_sdk as sdk
 
         events: queue.Queue = queue.Queue()
+        sess = agent.session
+        from .turns import claude_handover
+
+        resume, content = claude_handover(sess, content)
         rec = TurnRecorder(agent, events)
         tools = [
             sdk.SdkMcpTool(name=t.name, description=t.description, input_schema=t.schema, handler=rec.make_handler(t))
@@ -99,7 +103,7 @@ class SubscriptionBackend:
             allowed_tools=[mcp_name(t.name) for t in agent.tools.values()] + native,
             model=self._model_arg,
             max_turns=agent.cfg.max_steps,
-            resume=agent.session.sdk_session_id,
+            resume=resume,
             include_partial_messages=True,
             cwd=str(agent.cfg.data_dir),
         )
@@ -118,6 +122,8 @@ class SubscriptionBackend:
                 break
             yield ev
         rec._flush_results()
+        if sess.sdk_session_id and not rec.errored:
+            sess.sdk_synced = len(sess.messages)
 
     # -- background jobs (brain extraction) ----------------------------------
     def structured(self, system: str, prompt: str, schema: dict) -> dict:

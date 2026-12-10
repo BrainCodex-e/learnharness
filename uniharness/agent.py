@@ -44,6 +44,43 @@ HELP = """**Commands**
 """
 
 
+def well_formed(msgs: list[dict]) -> list[dict]:
+    """Make a history safe for API agents after other agents wrote part of it: every tool_use gets a tool_result,
+    stray tool_results are dropped, roles alternate, and the history starts with the learner."""
+    uses = {b["id"] for m in msgs if m["role"] == "assistant" and isinstance(m["content"], list)
+            for b in m["content"] if b.get("type") == "tool_use"}
+    out: list[dict] = []
+    for m in msgs:
+        content = m["content"] if isinstance(m["content"], list) else [{"type": "text", "text": str(m["content"])}]
+        if m["role"] == "user":
+            content = [b for b in content if b.get("type") != "tool_result" or b.get("tool_use_id") in uses]
+        content = [b for b in content if not (b.get("type") == "text" and not str(b.get("text", "")).strip())]
+        if not content:
+            continue
+        if out and out[-1]["role"] == m["role"]:
+            out[-1] = {"role": m["role"], "content": out[-1]["content"] + content}
+        else:
+            out.append({"role": m["role"], "content": content})
+    for i, m in enumerate(out):  # answer any tool call that has no result (e.g. a tool only the other agent had)
+        if m["role"] != "assistant":
+            continue
+        ids = [b["id"] for b in m["content"] if b.get("type") == "tool_use"]
+        if not ids:
+            continue
+        nxt = out[i + 1] if i + 1 < len(out) and out[i + 1]["role"] == "user" else None
+        have = {b.get("tool_use_id") for b in (nxt["content"] if nxt else []) if b.get("type") == "tool_result"}
+        missing = [{"type": "tool_result", "tool_use_id": t, "content": "(handled by another agent)"} for t in ids if t not in have]
+        if missing:
+            if nxt:
+                nxt["content"] = ([b for b in nxt["content"] if b.get("type") == "tool_result"] + missing
+                                  + [b for b in nxt["content"] if b.get("type") != "tool_result"])
+            else:
+                out.insert(i + 1, {"role": "user", "content": missing})
+    while out and out[0]["role"] != "user":
+        out.pop(0)
+    return out
+
+
 class Agent:
     def __init__(self, cfg: Config, llm: LLM, session: Session | None = None, brain_llm=None):
         self.cfg = cfg
@@ -190,7 +227,7 @@ class Agent:
                     {"type": "text", "text": "[image/document shown earlier]"} if b.get("type") in ("image", "document") else b
                     for b in msgs[i]["content"]
                 ]
-        return msgs
+        return well_formed(msgs)
 
     # ----------------------------------------------------------- slash commands
     def _command(self, text: str) -> tuple[str | None, list[Event]]:
@@ -588,6 +625,8 @@ class Agent:
         if st["billing"] != "api":
             st["cost_usd"] = 0  # covered by your plan (or local): nothing to meter
         st["agent"] = getattr(self.llm, "agent_label", None) or type(self.llm).__name__
+        st["agent_key"] = self.session.agent
+        st["agent_own"] = bool(self.session.agent)
         st["courses"] = self.materials.courses()
         a = (load_profile(self.cfg.profile_path).get("adhd") or {})
         st["break_every"] = a.get("break_every_minutes") if a.get("enabled") else None
@@ -636,7 +675,12 @@ class Agent:
                 for b in m["content"]:
                     if b.get("type") == "tool_result":
                         results[b["tool_use_id"]] = b
-        for m in self.session.messages:
+        switches = {}
+        for x in self.session.agent_log:
+            switches.setdefault(x["at"], x["agent"])
+        for idx, m in enumerate(self.session.messages):
+            if idx in switches:
+                out.append({"role": "note", "text": f"Switched to {switches[idx]}"})
             if m["role"] == "user":
                 blocks = m["content"] if isinstance(m["content"], list) else [{"type": "text", "text": m["content"]}]
                 if all(b.get("type") == "tool_result" for b in blocks):

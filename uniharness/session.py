@@ -27,6 +27,9 @@ class Session:
     questions: dict = field(default_factory=dict)  # question cards: public part + hidden answer + learner's answer
     side: list = field(default_factory=list)  # side questions asked outside the lesson: [{q, a, t}]
     sdk_session_id: str | None = None  # Claude Code session this conversation continues (subscription backend)
+    sdk_synced: int = 0  # how many of our messages that Claude Code session has seen (anything newer came from another agent)
+    agent: str | None = None  # the agent chosen for this conversation (None: the default from settings)
+    agent_log: list = field(default_factory=list)  # [{"at": message index, "agent": label}] where the agent changed
     messages: list = field(default_factory=list)  # Anthropic-format messages
     tool_meta: dict = field(default_factory=dict)  # tool_use_id -> {summary, images} for the UI
     started_at: float = field(default_factory=time.time)
