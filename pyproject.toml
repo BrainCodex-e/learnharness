@@ -18,6 +18,7 @@ dependencies = [
   "pyyaml>=6",
   "pypdfium2",
   "pillow",
+  "python-pptx>=1.0",  # presentations: editable PowerPoint export (equations are typeset with matplotlib)
   "pypdf>=4",
   "rich>=13",
   # used by the agent's run_python tool to check answers numerically
@@ -38,6 +39,6 @@ uniharness = "uniharness.__main__:main"
 packages = ["uniharness", "uniharness.tools"]
 
 [tool.setuptools.package-data]
-uniharness = ["skills/*.md", "prompts/*.md", "web/*.html", "web/vendor/*", "web/vendor/fonts/*", "web/vendor/mathlive/*", "web/vendor/mathlive/fonts/*", "web/circuit/*"]
+uniharness = ["skills/*.md", "prompts/*.md", "web/*.html", "web/vendor/*", "web/vendor/fonts/*", "web/vendor/mathlive/*", "web/vendor/mathlive/fonts/*", "web/circuit/*", "web/deck/*"]
 [tool.pytest.ini_options]
 pythonpath = ["tests"]

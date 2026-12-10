@@ -192,6 +192,15 @@ The bot runs from this computer (no server anywhere), and only answers the one c
 - **Picking another course mid-session** asks what you mean: *start a new session there* (this one stays put), *move this whole session there* (it was filed wrong; its memories and progress move too), or *continue here in the new course from now on*.
 - **Moving old sessions:** in History, hover a session and click ⇄, or click the course badge at the top of a session. The History filter shows all courses, this course, or one course.
 
+## Presentations (`/present`)
+
+The tutor builds talks you'll actually give, like a final-project defence or a seminar, using Claude's presentation method. It agrees an outline with you first (one message per slide, titles that state the point, about 1.5–2 min per slide). Then it builds the slides with a theme picked for your topic, a visual on every slide (numbers, equations, steps, comparisons, real charts, your plots) and speaker notes. It checks that every slide fits and that the timing matches your talk length.
+
+- **In the app:** the slides open in a viewer. **Present** goes full screen (F, arrow keys, B blanks the screen). **Presenter view** opens a second window with your notes, a timer and the next slide; the two windows stay in sync. Double-click any text to edit it, and ↶ undoes. The tutor sees your edits.
+- **⤓ PowerPoint** downloads an editable .pptx: real text boxes, native charts, and speaker notes in the notes pane. Equations are high-resolution images, and the LaTeX source is kept in each image's alt text. **⤓ PDF** prints one slide per page.
+- **Rehearsal:** say what you'd say slide by slide and get timing and feedback, then face 4–6 examiner questions.
+- Hebrew slides are laid out right-to-left. The method is adapted from Anthropic's pptx skill (Apache-2.0); see `licenses/`.
+
 ## Memory: one graph (graph RAG)
 
 **Fixing what's filed where.** Each memory is tagged with the course you were studying when it was taught. Switching a session to another course keeps the earlier teaching in the old course. To fix a mistake: in the brain view's colour key, click **manage** next to a course to see its memories grouped by lesson. Tick the ones that don't belong, then move them, remove them from the course, or delete them. You can also move a whole lesson at once. Clicking a single memory shows its course chips (✕ removes one) and *Move to…* / *Also belongs to…* menus.

@@ -5,11 +5,12 @@ from __future__ import annotations
 import base64
 import json
 import mimetypes
+import re
 import threading
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from .agent import Agent
@@ -485,6 +486,90 @@ def create_app(cfg: Config, make_llm, make_brain=None, managed: bool = False) ->
         if course and not Materials(cfg.courses_dir).exists(course):
             raise HTTPException(404, "no such course")
         return {"changed": brain().set_courses([str(i) for i in body.get("ids") or []], action, course, body.get("from") or None)}
+
+    # ------------------------------------------------------------------ presentations
+    from . import deck as deckmod
+
+    decks = deckmod.Decks(cfg.data_dir / "decks")
+
+    def deck_image(did: str):
+        def resolve(src: str):
+            src = str(src or "")
+            try:
+                m = re.match(r"^/files/([^/]+)/([^/?#]+)$", src)
+                if m:
+                    return safe_join(cfg.sessions_dir / f"{slugify(m.group(1))}_files", m.group(2))
+                m = re.match(r"^materials:([a-z0-9-]+)/(.+)$", src)
+                if m:
+                    return safe_join(cfg.courses_dir / m.group(1) / "materials", m.group(2))
+                return safe_join(cfg.data_dir / "decks" / did, src)
+            except ValueError:
+                return None
+        return resolve
+
+    def deck_payload(did: str):
+        spec = decks.get(did)
+        if spec is None:
+            raise HTTPException(404, "no such deck")
+        return {"spec": spec, "plan": deckmod.plan(spec)}
+
+    @app.get("/deck/{did}")
+    def deck_page(did: str):
+        return FileResponse(WEB / "deck" / "index.html", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/api/decks")
+    def decks_list():
+        return decks.list()
+
+    @app.get("/api/decks/{did}/plan")
+    def deck_plan(did: str, since: float | None = None):
+        spec = decks.get(did)
+        if spec is None:
+            raise HTTPException(404, "no such deck")
+        if since is not None and abs(float(spec.get("updated", 0)) - since) < 1e-6:
+            return Response(status_code=204)
+        return {"spec": spec, "plan": deckmod.plan(spec)}
+
+    @app.post("/api/decks/{did}/edit")
+    async def deck_edit(did: str, request: Request):
+        body = await request.json()
+        spec = decks.get(did)
+        if spec is None:
+            raise HTTPException(404)
+        path = str(body.get("path", ""))
+        if not re.fullmatch(r"(title|author|minutes|date|slides\.\d+(\.[A-Za-z_]+|\.\d+){1,4})", path):
+            raise HTTPException(400, "can't edit that")
+        try:
+            deckmod.set_path(spec, path, body.get("value"))
+        except (KeyError, IndexError, ValueError, TypeError):
+            raise HTTPException(400, "can't edit that")
+        decks.save(did, spec)
+        return deck_payload(did)
+
+    @app.post("/api/decks/{did}/undo")
+    def deck_undo(did: str):
+        if decks.get(did) is None:
+            raise HTTPException(404)
+        if decks.undo(did) is None:
+            raise HTTPException(409, "nothing to undo")
+        return deck_payload(did)
+
+    @app.get("/api/decks/{did}/asset")
+    def deck_asset(did: str, src: str):
+        p = deck_image(did)(src)
+        if not p or not Path(p).is_file() or Path(p).suffix.lower() not in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"):
+            raise HTTPException(404)
+        return FileResponse(p)
+
+    @app.get("/api/decks/{did}/pptx")
+    def deck_pptx(did: str):
+        spec = decks.get(did)
+        if spec is None:
+            raise HTTPException(404)
+        data, _ = deckmod.to_pptx(spec, deck_image(did))
+        name = re.sub(r"[^A-Za-z0-9 ._-]+", "", spec.get("title", "slides")).strip()[:60] or "slides"
+        return Response(data, media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                        headers={"Content-Disposition": f'attachment; filename="{name}.pptx"'})
 
     @app.get("/api/settings")
     def settings_get():
