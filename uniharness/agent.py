@@ -280,10 +280,13 @@ class Agent:
             if q.get("answer") is not None:
                 yield {"type": "error", "message": "You already answered that one."}
                 return
-            blocks, verdict = answer_message(q, answer)
+            from .tools.interaction_tools import run_code
+
+            blocks, verdict = answer_message(q, answer, runner=lambda code, tests: run_code(code, tests, self.cfg, s.id))
             q["answer"] = {k: v for k, v in answer.items() if k != "qid"}
             q["verdict"] = verdict
             s.messages.append({"role": "user", "content": [*attachments, *blocks]})
+            yield {"type": "answered", "qid": q["id"], "verdict": verdict, "feedback": q.get("feedback")}
             yield {"type": "state", "state": self._state_event()["state"]}
             yield from self._respond()
             return
@@ -395,7 +398,7 @@ class Agent:
             if name == "ask_question" and args.get("role") not in (None, "probe"):
                 return "During the probe, questions have role 'probe'."
         if s.plan and not s.plan.get("confirmed") and not s.plan.get("completed"):
-            if name in ("plan_focus", "ask_code", "show_demo") or (name == "ask_question" and args.get("node")):
+            if name in ("plan_focus", "ask_code", "show_demo") or (name in ("ask_question", "ask_parsons", "ask_fill", "ask_predict") and args.get("node")):
                 return "The learner hasn't approved the plan yet. Present the approach, ask them to confirm, and wait (plan_confirm when they agree)."
         return None
 
@@ -457,6 +460,8 @@ class Agent:
         if full.get("answer") is not None:
             out["answer"] = full["answer"]
             out["verdict"] = full.get("verdict")
+            if full.get("feedback") is not None:
+                out["feedback"] = full["feedback"]
         return out
 
     # ----------------------------------------------------------------- history

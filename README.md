@@ -97,6 +97,11 @@ The planning rules live in `uniharness/prompts/base.md` ("The plan"), and the mo
 
 - **Question cards.** Checks, predictions and probe questions come as cards: multiple choice, free text, or a number (with tolerance). Each card has a box for your reasoning, which can be messy, and a confidence rating from 1 to 5. The correct answer stays hidden from the page; the server grades the card and tells the tutor. A confident wrong answer is treated as a misconception to fix.
 - **Coding questions.** You get a small editor (Tab indents). **▶ Run tests** runs hidden tests against your code in a sandboxed subprocess. Then you submit. The tests are checked against a reference solution before you ever see the question.
+- **Code-training blocks.** Three short drill formats, all auto-checked:
+  - **🔮 Predict the output.** Trace a snippet and write exactly what it prints. Errors count as output. Then see the real output and run it.
+  - **🧩 Arrange the code (Parsons puzzles).** Drag shuffled lines into order and set their indentation (drag sideways or use ⇤ ⇥). A few decoy lines target common mistakes. Each line gets its own feedback: green right, amber wrong indent, red misplaced, purple decoy. If the tutor attached tests, any order that passes them counts.
+  - **✏️ Fill in the code.** Type into the blanks that carry the idea. Answers are checked against accepted answers (ignoring spacing and quote style) or against hidden tests.
+- **`/code` training track.** A gym for any programming skill: lists, numpy, recursion, C pointers, DSP code. It climbs a ladder: predict → arrange → fill in → fix a bug → write it → use it in a new context. Two right in a row moves you up a rung; a miss gets a smaller drill on exactly that mistake, and a confident miss is treated as a misconception to come back to.
 - **Interactive demos.** The tutor can build a small HTML/JS simulation, such as a step response with a damping slider. It runs inline in a sandboxed iframe with no network access.
 - **Annotated figures.** The tutor can cut out part of a page from your course PDFs and draw arrows, boxes and labels on it ("look *here*").
 - **Side questions.** Use 💬 **Aside**, or select any text in the lesson and click *Ask aside*. You get a quick answer in a side panel, and the lesson's flow and plan stay as they were.

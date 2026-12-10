@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import re
 import time
 
 from ..plan import QTYPES, focus
@@ -64,8 +65,13 @@ def grade_answer(q: dict, ans: dict) -> str | None:
     return None
 
 
-def answer_message(q: dict, ans: dict) -> tuple[list[dict], str | None]:
-    """Turn a card answer into the learner's message (+ a tutor-only line with the auto-check)."""
+def answer_message(q: dict, ans: dict, runner=None) -> tuple[list[dict], str | None]:
+    """Turn a card answer into the learner's message (+ a tutor-only line with the auto-check).
+
+    runner(code, tests) -> run_code result, used for code-training kinds with hidden tests. Sets q["feedback"] for the UI.
+    """
+    if q["kind"] in CODE_KINDS:
+        return _code_kind_message(q, ans, runner)
     if q["kind"] == "code":
         run = ans.get("run") or {}
         lines = [f"[Answer to {q['id']}] My code:", f"```python\n{ans.get('code', '')}\n```"]
@@ -121,7 +127,12 @@ if result["error"] is None:
                 fn()
             result["passed"] += 1
         except AssertionError as e:
-            result["failures"].append(f"{{name}}: {{e or 'assertion failed'}}")
+            msg = str(e)
+            if not msg:
+                tb = [f for f in traceback.extract_tb(e.__traceback__) if f.filename == "tests.py"]
+                src = __tests.splitlines()
+                msg = src[tb[-1].lineno - 1].strip() if tb and 0 < tb[-1].lineno <= len(src) else "assertion failed"
+            result["failures"].append(f"{{name}}: {{msg}}")
         except Exception as e:
             result["failures"].append(f"{{name}}: {{type(e).__name__}}: {{e}}")
 result["stdout"] = out.getvalue()[-3000:]
@@ -169,6 +180,231 @@ def t_ask_code(args, ctx: ToolContext) -> ToolResult:
         f"Coding question {qid} is shown with an editor and a Run button (hidden tests: {'yes' if tests else 'no'}). End your turn and wait.",
         summary=qid, question=public,
     )
+
+
+# --------------------------------------------------------------------------- code training: parsons, fill-in, predict
+CODE_KINDS = ("parsons", "fill", "predict")
+BLANK = re.compile(r"_{3,}")
+
+
+def _lines_with_levels(code: str) -> list[tuple[str, int]]:
+    out = []
+    for raw in code.replace("\t", "    ").splitlines():
+        if not raw.strip():
+            continue
+        lead = len(raw) - len(raw.lstrip(" "))
+        out.append((raw.strip(), lead // 4 if lead % 4 == 0 else round(lead / 4)))
+    return out
+
+
+def _norm_out(t: str) -> str:
+    return "\n".join(line.rstrip() for line in (t or "").replace("\r\n", "\n").strip("\n").split("\n")).strip()
+
+
+def _norm_blank(t: str) -> str:
+    return re.sub(r"\s+", "", (t or "")).replace('"', "'")  # spacing and quote style don't matter
+
+
+def _new_qid(s) -> str:
+    return f"q{len(s.questions) + 1}"
+
+
+def _maybe_focus(ctx, node, role="check"):
+    if node and ctx.session.plan and role in QTYPES:
+        try:
+            focus(ctx.session.plan, node, role)
+        except Exception:
+            pass
+
+
+def t_parsons(args, ctx: ToolContext) -> ToolResult:
+    import random
+
+    s = ctx.session
+    sol = _lines_with_levels(args.get("solution", ""))
+    if len(sol) < 2:
+        return ToolResult("solution needs at least 2 non-empty lines.", is_error=True)
+    if len(sol) > 25:
+        return ToolResult("Keep Parsons puzzles to at most 25 lines.", is_error=True)
+    lang = args.get("language", "python")
+    indent = bool(args.get("indentation", lang == "python"))
+    tests = args.get("tests", "")
+    if tests:
+        if lang != "python":
+            return ToolResult("tests only work for python.", is_error=True)
+        code = "\n".join("    " * lv + t for t, lv in sol)
+        r = run_code(code, tests, ctx.cfg, s.id)
+        if r["error"] or r["passed"] != r["total"]:
+            return ToolResult(f"Your solution fails your tests: {r['error'] or r['failures']}.", is_error=True)
+    distract = [d.strip() for d in (args.get("distractors") or []) if d and d.strip()]
+    blocks = [{"id": f"b{i}", "text": t} for i, (t, _) in enumerate(sol)] + [{"id": f"d{i}", "text": d} for i, d in enumerate(distract)]
+    rng = random.Random(f"{s.id}-{len(s.questions)}")
+    for _ in range(10):  # make sure the shuffle isn't already the answer
+        rng.shuffle(blocks)
+        if [b["id"] for b in blocks if b["id"][0] == "b"] != [f"b{i}" for i in range(len(sol))]:
+            break
+    qid = _new_qid(s)
+    public = {"id": qid, "kind": "parsons", "role": args.get("role", "check"), "prompt": args["prompt"], "language": lang,
+              "blocks": blocks, "indentation": indent, "n_distractors": len(distract), "node": args.get("node"),
+              "thinking": False, "confidence": bool(args.get("ask_confidence", False))}
+    _maybe_focus(ctx, public["node"], public["role"])
+    s.questions[qid] = {**public, "solution": sol, "tests": tests, "answer": None, "asked": time.time()}
+    return ToolResult(f"Parsons puzzle {qid} shown: {len(sol)} lines to order" + (f" (+{len(distract)} distractors)" if distract else "")
+                      + (", indentation counts" if indent else "") + ". End your turn and wait.", summary=qid, question=public)
+
+
+def _grade_parsons(q, ans, runner):
+    by_id = {b["id"]: b["text"] for b in q["blocks"]}
+    order = [i for i in (ans.get("order") or []) if i in by_id]
+    levels = list(ans.get("indents") or [0] * len(order)) + [0] * len(order)
+    chosen = [(by_id[i], int(levels[k]) if q["indentation"] else 0) for k, i in enumerate(order)]
+    sol = [(t, lv if q["indentation"] else 0) for t, lv in q["solution"]]
+    lines = []
+    for k, (t, lv) in enumerate(chosen):
+        st = "ok"
+        if order[k].startswith("d"):
+            st = "distractor"
+        elif k >= len(sol) or sol[k][0] != t:
+            st = "misplaced"
+        elif sol[k][1] != lv:
+            st = "indent"
+        lines.append(st)
+    code = "\n".join("    " * lv + t for t, lv in chosen)
+    run = None
+    if q.get("tests") and runner:
+        run = runner(code, q["tests"])
+        verdict = "correct" if (not run.get("error") and run.get("total") and run["passed"] == run["total"]) else "incorrect"
+        if verdict == "correct":  # a different order that works is right too
+            lines = ["distractor" if i.startswith("d") else "ok" for i in order]
+    else:
+        verdict = "correct" if chosen == sol else "incorrect"
+    fb = {"lines": lines, "missing": max(0, len(sol) - sum(1 for i in order if i.startswith("b"))), "run": run}
+    return code, verdict, fb
+
+
+def t_fill(args, ctx: ToolContext) -> ToolResult:
+    s = ctx.session
+    tpl = args.get("template", "")
+    n = len(BLANK.findall(tpl))
+    if n == 0:
+        return ToolResult("The template needs blanks written as ___ (three or more underscores).", is_error=True)
+    if n > 12:
+        return ToolResult("At most 12 blanks.", is_error=True)
+    answers = args.get("answers") or []
+    answers = [[a] if isinstance(a, str) else list(a) for a in answers]
+    tests = args.get("tests", "")
+    lang = args.get("language", "python")
+    if not tests and len(answers) != n:
+        return ToolResult(f"Give either python tests or accepted answers for each of the {n} blanks (answers: list of lists).", is_error=True)
+    if tests:
+        if lang != "python":
+            return ToolResult("tests only work for python.", is_error=True)
+        if answers and len(answers) == n:
+            code = _fill_in(tpl, [a[0] for a in answers])
+            r = run_code(code, tests, ctx.cfg, s.id)
+            if r["error"] or r["passed"] != r["total"]:
+                return ToolResult(f"Your first accepted answers fail your tests: {r['error'] or r['failures']}.", is_error=True)
+    qid = _new_qid(s)
+    public = {"id": qid, "kind": "fill", "role": args.get("role", "check"), "prompt": args["prompt"], "language": lang,
+              "segments": BLANK.split(tpl), "node": args.get("node"), "thinking": False, "confidence": False,
+              "hints": [str(h) for h in (args.get("hints") or [])][:n]}
+    _maybe_focus(ctx, public["node"], public["role"])
+    s.questions[qid] = {**public, "answers": answers, "tests": tests, "answer": None, "asked": time.time()}
+    return ToolResult(f"Fill-in-the-blanks {qid} shown ({n} blank{'s' if n > 1 else ''}"
+                      + (", checked by tests" if tests else "") + "). End your turn and wait.", summary=qid, question=public)
+
+
+def _fill_in(tpl: str, vals: list[str]) -> str:
+    it = iter(vals)
+    return BLANK.sub(lambda m: next(it, ""), tpl)
+
+
+def _grade_fill(q, ans, runner):
+    vals = [str(v) for v in (ans.get("blanks") or [])]
+    n = len(q["segments"]) - 1
+    vals = (vals + [""] * n)[:n]
+    code = "".join(seg + (vals[k] if k < n else "") for k, seg in enumerate(q["segments"]))
+    per = []
+    if q.get("answers"):
+        per = [any(_norm_blank(v) == _norm_blank(a) for a in acc) for v, acc in zip(vals, q["answers"])]
+    run = None
+    if q.get("tests") and runner:
+        run = runner(code, q["tests"])
+        verdict = "correct" if (not run.get("error") and run.get("total") and run["passed"] == run["total"]) else "incorrect"
+    else:
+        verdict = "correct" if per and all(per) else "incorrect"
+    return code, verdict, {"blanks": per, "run": run}
+
+
+def t_predict(args, ctx: ToolContext) -> ToolResult:
+    s = ctx.session
+    code, lang = args.get("code", ""), args.get("language", "python")
+    if not code.strip():
+        return ToolResult("code is empty.", is_error=True)
+    expected = args.get("output")
+    if expected is None:
+        if lang != "python":
+            return ToolResult("For non-python code, give the exact expected output.", is_error=True)
+        r = run_code(code, "", ctx.cfg, s.id)
+        if r.get("error") and "Timed out" in r["error"]:
+            return ToolResult(r["error"], is_error=True)
+        expected = r.get("stdout", "")
+        if r.get("error"):  # an exception is part of the answer: show its last line
+            last = [ln for ln in r["error"].strip().splitlines() if ln.strip()][-1]
+            expected = (expected + ("\n" if expected and not expected.endswith("\n") else "") + last)
+    qid = _new_qid(s)
+    public = {"id": qid, "kind": "predict", "role": args.get("role", "predict"), "prompt": args.get("prompt") or "What does this print?",
+              "language": lang, "code": code, "node": args.get("node"), "thinking": bool(args.get("ask_thinking", True)),
+              "confidence": bool(args.get("ask_confidence", True))}
+    _maybe_focus(ctx, public["node"], public["role"])
+    s.questions[qid] = {**public, "expected": expected, "answer": None, "asked": time.time()}
+    return ToolResult(f"Predict-the-output {qid} shown. Actual output (hidden from the learner):\n```\n{expected}\n```\nEnd your turn and wait.",
+                      summary=qid, question=public)
+
+
+def _grade_predict(q, ans):
+    got, exp = _norm_out(ans.get("text", "")), _norm_out(q.get("expected", ""))
+    if got == exp:
+        v = "correct"
+    elif re.sub(r"\s+", "", got) == re.sub(r"\s+", "", exp):
+        v = "correct"  # right values, different spacing
+    else:
+        v = "incorrect"
+    return v, {"expected": q.get("expected", "")}
+
+
+def _code_kind_message(q, ans, runner):
+    k = q["kind"]
+    lines = [f"[Answer to {q['id']}]"]
+    if k == "parsons":
+        code, verdict, fb = _grade_parsons(q, ans, runner)
+        lines[0] += " My ordering:"
+        lines.append(f"```{q['language']}\n{code}\n```")
+        tutor = (f"line checks: {fb['lines'].count('ok')} ok, {fb['lines'].count('misplaced')} misplaced, {fb['lines'].count('indent')} wrong indent, "
+                 f"{fb['lines'].count('distractor')} distractor(s) used, {fb['missing']} solution line(s) missing")
+    elif k == "fill":
+        code, verdict, fb = _grade_fill(q, ans, runner)
+        lines[0] += " My blanks: " + " | ".join(repr(v) for v in (ans.get("blanks") or []))
+        tutor = "blanks: " + (", ".join("✓" if x else "✗" for x in fb["blanks"]) if fb["blanks"] else "(test-checked)")
+    else:
+        verdict, fb = _grade_predict(q, ans)
+        lines[0] += " I predict it prints:"
+        lines.append(f"```\n{ans.get('text', '')}\n```")
+        tutor = "actual output:\n```\n" + fb["expected"] + "\n```"
+    run = fb.get("run")
+    if run:
+        tutor += f"; tests {run.get('passed', 0)}/{run.get('total', 0)}" + (f", error: {run['error'][-300:]}" if run.get("error") else "")
+        if run.get("failures"):
+            tutor += "; failures: " + "; ".join(run["failures"][:4])
+    if ans.get("thinking"):
+        lines.append(f"My reasoning: {ans['thinking'].strip()}")
+    if ans.get("confidence"):
+        lines.append(f"Confidence: {ans['confidence']}/5")
+    q["feedback"] = fb
+    blocks = [{"type": "text", "text": "\n".join(lines)},
+              {"type": "text", "text": f"[tutor-only] Auto-check: {verdict}; {tutor}. They see which parts were right. Explain the "
+                                       "*mental model* behind any mistake (not just the fix), record it, then step the drill up or down."}]
+    return blocks, verdict
 
 
 # --------------------------------------------------------------------------- interactive demos
@@ -349,6 +585,71 @@ TOOLS = [
         ),
         t_ask_code,
         label="Coding question",
+    ),
+    Tool(
+        "ask_parsons",
+        "Code-training block: a PARSONS PUZZLE. The learner drags shuffled lines into order (and sets indentation), so they "
+        "practise program structure without syntax friction. Give the correct solution (one line per block; for python its "
+        "indentation counts), plus 1–3 distractors: plausible WRONG lines that target a misconception (off-by-one range, = vs ==, "
+        "missing return, wrong loop variable). Optional python tests make any order that passes them correct. Auto-checked; "
+        "they see per-line feedback. End your turn after calling it.",
+        obj(
+            {
+                "prompt": {"type": "string"},
+                "solution": {"type": "string", "description": "the correct code, one statement per line"},
+                "distractors": {"type": "array", "items": {"type": "string"}},
+                "language": {"type": "string", "default": "python"},
+                "indentation": {"type": "boolean", "description": "learner must also indent (default: true for python)"},
+                "tests": {"type": "string", "description": "optional python test_* functions"},
+                "node": {"type": "string"},
+                "role": {"type": "string", "enum": list(QROLES)},
+            },
+            ["prompt", "solution"],
+        ),
+        t_parsons,
+        label="Code blocks",
+    ),
+    Tool(
+        "ask_fill",
+        "Code-training block: FILL IN THE BLANKS. Write the code with gaps marked ___ (a condition, a formula, a loop bound, "
+        "a whole line); the learner types into each gap. Check with accepted answers per blank (list of lists of strings; "
+        "whitespace-insensitive) and/or python tests (then any working answer counts). Blank the part that carries the idea, "
+        "not boilerplate. hints: optional placeholder per blank. End your turn after calling it.",
+        obj(
+            {
+                "prompt": {"type": "string"},
+                "template": {"type": "string"},
+                "answers": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}},
+                "tests": {"type": "string"},
+                "hints": {"type": "array", "items": {"type": "string"}},
+                "language": {"type": "string", "default": "python"},
+                "node": {"type": "string"},
+                "role": {"type": "string", "enum": list(QROLES)},
+            },
+            ["prompt", "template"],
+        ),
+        t_fill,
+        label="Fill in the code",
+    ),
+    Tool(
+        "ask_predict",
+        "Code-training block: PREDICT THE OUTPUT (code tracing). Show a short snippet; the learner predicts exactly what it "
+        "prints before running it. For python the real output is computed for you (an exception counts as output: its last "
+        "line); for other languages give `output`. Great for aliasing, scope, mutability, integer division, off-by-one, "
+        "recursion, numpy broadcasting. After they answer they see the real output and can run it. End your turn after calling it.",
+        obj(
+            {
+                "code": {"type": "string"},
+                "prompt": {"type": "string"},
+                "language": {"type": "string", "default": "python"},
+                "output": {"type": "string"},
+                "node": {"type": "string"},
+                "role": {"type": "string", "enum": list(QROLES)},
+            },
+            ["code"],
+        ),
+        t_predict,
+        label="Predict the output",
     ),
     Tool(
         "show_demo",

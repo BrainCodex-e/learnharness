@@ -165,6 +165,29 @@ textarea{width:100%;border:none;outline:none;resize:none;background:transparent;
 .qdone{opacity:.85}
 .qverdict{font-size:13px;font-weight:600}
 .qrun{font-family:var(--mono);font-size:12.5px;background:var(--bg);border-radius:10px;padding:8px 10px;margin-top:8px;white-space:pre-wrap;max-height:220px;overflow:auto}
+.ctcode{font-family:var(--mono);font-size:13.5px;line-height:1.7;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;white-space:pre;overflow-x:auto;margin:6px 0}
+.ctout{background:color-mix(in srgb, var(--good) 8%, var(--panel))}
+.fblank{font:inherit;font-family:var(--mono);font-size:13px;border:1.5px dashed var(--accent);border-radius:6px;padding:1px 5px;background:var(--panel);color:var(--ink);margin:0 1px}
+.fblank:focus{outline:none;border-style:solid;background:var(--accent-soft)}
+.fblank.ok{border:1.5px solid var(--good);background:color-mix(in srgb, var(--good) 12%, var(--panel))}
+.fblank.bad{border:1.5px solid var(--bad);background:color-mix(in srgb, var(--bad) 10%, var(--panel))}
+.pgrid{display:grid;grid-template-columns:1fr 1.25fr;gap:12px}
+@media (max-width:760px){.pgrid{grid-template-columns:1fr}}
+.ppool,.pprog{min-height:90px;border:1.5px dashed var(--line);border-radius:10px;padding:6px;display:flex;flex-direction:column;gap:5px;background:var(--bg)}
+.pprog{border-color:var(--accent)}
+.ppool.over,.pprog.over{background:var(--accent-soft)}
+.pempty{font-size:13px;padding:24px 8px;text-align:center}
+.pblock{display:flex;align-items:center;justify-content:space-between;gap:6px;font-family:var(--mono);font-size:13px;background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:7px;padding:5px 6px 5px 9px;cursor:grab;white-space:pre;transition:margin-left .12s}
+.pblock.dragging{opacity:.4}
+.pblock .pctl{display:none;gap:2px}
+.pprog .pblock:hover .pctl{display:flex}
+.qdone .pblock{cursor:default}.qdone .pblock .pctl{display:none!important}
+.pctl button{border:1px solid var(--line);background:var(--bg);border-radius:5px;font-size:11px;padding:1px 5px;color:var(--ink)}
+.pblock.st-ok{border-left-color:var(--good);background:color-mix(in srgb, var(--good) 10%, var(--panel))}
+.pblock.st-misplaced{border-left-color:var(--bad);background:color-mix(in srgb, var(--bad) 9%, var(--panel))}
+.pblock.st-indent{border-left-color:#d97706;background:color-mix(in srgb, #d97706 12%, var(--panel))}
+.pblock.st-distractor{border-left-color:#7c3aed;background:color-mix(in srgb, #7c3aed 10%, var(--panel));text-decoration:line-through}
+.ctnote{font-size:12.5px;margin-top:6px}
 .democard{border:1px solid var(--line);border-radius:14px;overflow:hidden;margin:12px 0;background:var(--panel)}
 .democard .dt{display:flex;justify-content:space-between;align-items:center;padding:7px 12px;font-size:13.5px;border-bottom:1px solid var(--line)}
 .democard iframe{width:100%;border:0;background:#fff;display:block;resize:vertical}
@@ -650,11 +673,11 @@ async function loadHistory(){
   document.querySelectorAll("#hist li").forEach(li => li.onclick = () => openSession(li.dataset.id));
 }
 async function loadSkills(){
-  const ORDER = ["teach-me","practice","grill-me","verify","quick","unstuck","research","explain-lecture","exam-plan","flashcards","feynman","intuition","cheatsheet"];
+  const ORDER = ["teach-me","practice","grill-me","verify","quick","unstuck","research","explain-lecture","exam-plan","code-training","flashcards","feynman","intuition","cheatsheet"];
   state.skills = (await (await fetch("/api/skills")).json()).sort((a, b) => {
     const ia = ORDER.indexOf(a.name), ib = ORDER.indexOf(b.name);
     return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.name.localeCompare(b.name); });
-  const icons = {"flashcards":"🃏","research":"🌐","teach-me":"📖","grill-me":"🔥","practice":"🏋️","verify":"✅","explain-lecture":"🎓","exam-plan":"📅","quick":"⚡","feynman":"🗣️","unstuck":"🪜","cheatsheet":"📝","intuition":"💡"};
+  const icons = {"code-training":"💻","flashcards":"🃏","research":"🌐","teach-me":"📖","grill-me":"🔥","practice":"🏋️","verify":"✅","explain-lecture":"🎓","exam-plan":"📅","quick":"⚡","feynman":"🗣️","unstuck":"🪜","cheatsheet":"📝","intuition":"💡"};
   $("#modes").innerHTML = state.skills.map(s =>
     `<button class="mode" data-name="${s.name}" data-cmd="${s.command}" title="${esc(s.description)}">${icons[s.name] || "✨"} ${esc(s.name.replace(/-/g," "))}<small>/${s.command}</small></button>`).join("");
   document.querySelectorAll(".mode").forEach(b => b.onclick = () => {
@@ -717,7 +740,8 @@ async function send(textOverride, opts = {}){
           const c = chips[ev.id];
           if (c){ const p = { ...c.ev, ...ev, pending:false }; const n = (p.question && p.ok) ? questionCard(p.question) : (p.demo && p.ok) ? demoCard(p.demo) : (p.name === "plan_init" && p.ok) ? planCardEl(p) : p.card ? cardEl(p.card) : QUIET.has(p.name) ? quietTag(p) : toolChip(p); c.el.replaceWith(n); c.el = n; }
           scrollDown();
-        } else if (ev.type === "state") applyState(ev.state);
+        } else if (ev.type === "answered"){ const qc = document.querySelector(`.qcard.ct[data-qid="${ev.qid}"]`); if (qc && qc.applyFeedback) qc.applyFeedback(ev.verdict, ev.feedback); }
+        else if (ev.type === "state") applyState(ev.state);
         else if (ev.type === "error"){ const e = document.createElement("div"); e.className = "errbox"; e.textContent = ev.message; bubble.insertBefore(e, typing); }
       }
     }
@@ -1187,6 +1211,7 @@ window.addEventListener("resize", () => { if (document.body.classList.contains("
 /* ---------------- question cards ---------------- */
 const ROLE = { probe:"Where are you?", predict:"Predict first", check:"Check", review:"Review" };
 function questionCard(q){
+  if (["parsons","fill","predict"].includes(q.kind)) return codeTrainCard(q);
   const c = document.createElement("div"); c.className = "qcard" + (q.answer ? " qdone" : "");
   const A = q.answer || {}; let sel = A.choice ?? null, conf = A.confidence ?? null;
   const head = q.kind === "code" ? "💻 Coding question" : (ROLE[q.role] || "Question");
@@ -1233,6 +1258,119 @@ function questionCard(q){
     };
   } else c.querySelectorAll("textarea,input,.qopt,.qconf button").forEach(x => x.disabled = true);
   return c;
+}
+/* ---------------- code-training blocks: parsons, fill-in, predict ---------------- */
+const CT_HEAD = { parsons:"🧩 Arrange the code", fill:"✏️ Fill in the code", predict:"🔮 Predict the output" };
+function codeTrainCard(q){
+  const c = document.createElement("div"); c.className = "qcard ct" + (q.answer ? " qdone" : ""); c.dataset.qid = q.id;
+  const A = q.answer || {}, locked = !!q.answer;
+  c.innerHTML = `<div class="qhead">${CT_HEAD[q.kind]} <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:400">· ${esc(q.language || "python")}</span></div>
+    <div class="qprompt md">${renderMd(q.prompt)}</div><div class="ctbody"></div><div class="ctfb"></div>
+    <div class="qfoot"><span class="qverdict"></span>${q.kind === "predict" ? `<button class="btn ctrun" hidden>▶ Run it</button>` : ""}<button class="btn primary qsend" ${locked ? "disabled" : ""}>${locked ? "Answered" : "Submit"}</button></div>`;
+  const body = c.querySelector(".ctbody");
+  let collect;
+  if (q.kind === "parsons") collect = buildParsons(q, body, A, locked);
+  if (q.kind === "fill") collect = buildFill(q, body, A, locked);
+  if (q.kind === "predict") collect = buildPredict(q, body, A, locked);
+  c.applyFeedback = (verdict, fb) => ctFeedback(c, q, verdict, fb || {});
+  if (locked && q.verdict) c.applyFeedback(q.verdict, q.feedback);
+  if (!locked) c.querySelector(".qsend").onclick = () => {
+    const r = collect(); if (r.error) return flashMsg(c, r.error);
+    const ans = { qid: q.id, ...r.ans }; q.answer = ans;
+    c.classList.add("qdone"); c.querySelectorAll("button:not(.ctrun),textarea,input").forEach(x => x.disabled = true);
+    c.querySelectorAll(".pblock").forEach(b => b.draggable = false);
+    c.querySelector(".qsend").textContent = "Answered";
+    send("", { answer: ans, label: r.label });
+  };
+  return c;
+}
+function ctFeedback(c, q, verdict, fb){
+  const v = c.querySelector(".qverdict");
+  v.style.color = verdict === "correct" ? "var(--good)" : "var(--bad)";
+  v.textContent = verdict === "correct" ? "✓ correct" : "✗ not yet";
+  const out = c.querySelector(".ctfb"); out.innerHTML = "";
+  if (q.kind === "parsons" && fb.lines){
+    c.querySelectorAll(".pprog .pblock").forEach((b, k) => b.classList.add("st-" + (fb.lines[k] || "misplaced")));
+    const n = fb.lines.filter(x => x === "ok").length;
+    out.innerHTML = `<div class="muted ctnote">${n}/${fb.lines.length} lines in the right place${fb.lines.includes("indent") ? " · ⇥ amber = right line, wrong indent" : ""}${fb.lines.includes("distractor") ? " · ✕ purple = a decoy line" : ""}${fb.missing ? ` · ${fb.missing} line(s) missing` : ""}</div>`;
+  }
+  if (q.kind === "fill" && fb.blanks && fb.blanks.length)
+    c.querySelectorAll(".fblank").forEach((inp, k) => inp.classList.add(fb.blanks[k] ? "ok" : "bad"));
+  if (fb.run) out.insertAdjacentHTML("beforeend", `<div class="qrun">${fb.run.error ? "⚠ " + esc(fb.run.error.split("\n").slice(-2).join("\n")) : `${fb.run.passed}/${fb.run.total} tests passed`}${(fb.run.failures || []).map(f => "\n✗ " + esc(f)).join("")}</div>`);
+  if (q.kind === "predict" && fb.expected != null){
+    out.innerHTML = `<div class="qlabel">Actual output</div><pre class="ctcode ctout">${esc(fb.expected) || '<span class="muted">(prints nothing)</span>'}</pre>`;
+    const rb = c.querySelector(".ctrun");
+    if (rb && (q.language || "python") === "python"){ rb.hidden = false; rb.disabled = false; rb.onclick = async () => {
+      const r = await fetch(`/api/sessions/${state.sid}/code/${q.id}/run`, { method:"POST", headers:{ "Content-Type":"application/json" }, body:"{}" });
+      const d = await r.json(); out.insertAdjacentHTML("beforeend", `<div class="qrun">$ python snippet.py\n${esc(d.stdout || "")}${d.error ? esc(d.error.trim().split("\n").slice(-1)[0]) : ""}</div>`); rb.disabled = true; }; }
+  }
+}
+function buildParsons(q, body, A, locked){
+  body.innerHTML = `<div class="pgrid"><div><div class="qlabel">Blocks${q.n_distractors ? ` <span class="muted">· ${q.n_distractors} won't be needed</span>` : ""}</div><div class="ppool"></div></div>
+    <div><div class="qlabel">Your program${q.indentation ? ` <span class="muted">· drag sideways or use ⇤ ⇥ to indent</span>` : ""}</div><div class="pprog"><div class="pempty muted">Drag blocks here, or click them</div></div></div></div>`;
+  const pool = body.querySelector(".ppool"), prog = body.querySelector(".pprog");
+  const byId = Object.fromEntries(q.blocks.map(b => [b.id, b]));
+  const mk = b => { const d = document.createElement("div"); d.className = "pblock"; d.dataset.id = b.id; d.dataset.lv = "0"; d.draggable = !locked;
+    d.innerHTML = `<span class="ptxt">${esc(b.text)}</span><span class="pctl">${q.indentation ? `<button data-a="out" title="outdent">⇤</button><button data-a="in" title="indent">⇥</button>` : ""}<button data-a="up" title="up">↑</button><button data-a="dn" title="down">↓</button><button data-a="rm" title="back to blocks">✕</button></span>`;
+    d.addEventListener("dragstart", e => { e.dataTransfer.setData("text/plain", b.id); d.classList.add("dragging"); });
+    d.addEventListener("dragend", () => d.classList.remove("dragging"));
+    d.addEventListener("click", e => { if (locked) return; const a = e.target.dataset && e.target.dataset.a;
+      if (d.parentElement === pool){ prog.appendChild(d); setLv(d, 0); return sync(); }
+      if (a === "in") setLv(d, +d.dataset.lv + 1); if (a === "out") setLv(d, +d.dataset.lv - 1);
+      if (a === "up" && d.previousElementSibling && d.previousElementSibling.classList.contains("pblock")) prog.insertBefore(d, d.previousElementSibling);
+      if (a === "dn" && d.nextElementSibling) prog.insertBefore(d.nextElementSibling, d);
+      if (a === "rm"){ pool.appendChild(d); setLv(d, 0); }
+      sync(); });
+    return d; };
+  const setLv = (d, lv) => { lv = Math.max(0, Math.min(8, lv)); d.dataset.lv = lv; d.style.marginLeft = (q.indentation && d.parentElement === prog ? lv * 26 : 0) + "px"; };
+  const sync = () => { prog.querySelector(".pempty").style.display = prog.querySelector(".pblock") ? "none" : ""; prog.querySelectorAll(".pblock").forEach(d => setLv(d, +d.dataset.lv)); };
+  if (A.order){ A.order.forEach((id, k) => { if (byId[id]){ const d = mk(byId[id]); prog.appendChild(d); setLv(d, (A.indents || [])[k] || 0); } });
+    q.blocks.filter(b => !A.order.includes(b.id)).forEach(b => pool.appendChild(mk(b))); }
+  else q.blocks.forEach(b => pool.appendChild(mk(b)));
+  sync();
+  const dropInto = (list, e) => {
+    e.preventDefault(); if (locked) return;
+    const id = e.dataTransfer.getData("text/plain"), d = [...body.querySelectorAll(".pblock")].find(x => x.dataset.id === id); if (!d) return;
+    const after = [...list.querySelectorAll(".pblock:not(.dragging)")].find(x => { const r = x.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; });
+    after ? list.insertBefore(d, after) : list.appendChild(d);
+    if (list === prog && q.indentation){ const r = prog.getBoundingClientRect(); setLv(d, Math.round((e.clientX - r.left - 40) / 26)); }
+    else setLv(d, 0);
+    sync();
+  };
+  [pool, prog].forEach(l => { l.addEventListener("dragover", e => { e.preventDefault(); l.classList.add("over"); }); l.addEventListener("dragleave", () => l.classList.remove("over"));
+    l.addEventListener("drop", e => { l.classList.remove("over"); dropInto(l, e); }); });
+  return () => {
+    const bl = [...prog.querySelectorAll(".pblock")]; if (!bl.length) return { error:"Drag some blocks into your program first" };
+    return { ans:{ order: bl.map(d => d.dataset.id), indents: bl.map(d => +d.dataset.lv) }, label:`✍ arranged ${bl.length} lines` };
+  };
+}
+function buildFill(q, body, A, locked){
+  const segs = q.segments, vals = A.blanks || [];
+  body.innerHTML = `<pre class="ctcode">${segs.map((sg, k) => esc(sg) + (k < segs.length - 1
+    ? `<input class="fblank" data-k="${k}" spellcheck="false" placeholder="${esc((q.hints || [])[k] || "")}" value="${esc(vals[k] || "")}" size="${Math.max(6, ((q.hints || [])[k] || "").length + 1, (vals[k] || "").length + 1)}">` : "")).join("")}</pre>`;
+  const ins = [...body.querySelectorAll(".fblank")];
+  ins.forEach((inp, k) => { inp.disabled = locked;
+    inp.addEventListener("input", () => inp.size = Math.max(6, inp.value.length + 1, (inp.placeholder || "").length + 1));
+    inp.addEventListener("keydown", e => { if (e.key === "Enter"){ e.preventDefault(); (ins[k + 1] || body.closest(".qcard").querySelector(".qsend")).focus(); } }); });
+  setTimeout(() => !locked && ins[0] && ins[0].focus({ preventScroll:true }), 50);
+  return () => { const v = ins.map(i => i.value); if (v.every(x => !x.trim())) return { error:"Fill in the blanks first" };
+    return { ans:{ blanks:v }, label:`✍ ${v.map(x => x || "∅").join(" · ")}` }; };
+}
+function buildPredict(q, body, A, locked){
+  body.innerHTML = `<pre class="ctcode">${esc(q.code)}</pre>
+    <div class="qlabel">What exactly does it print? <span class="muted">(an error counts: write e.g. <code>IndexError: …</code>)</span></div>
+    <textarea class="code ptext" rows="3" spellcheck="false" placeholder="your predicted output, line by line">${esc(A.text || "")}</textarea>
+    ${q.thinking ? `<div class="qlabel"><span>Why? <span class="muted">(trace it step by step)</span></span><button class="iconbtn micbtn qmic" title="Dictate">🎤</button></div><textarea class="qthink" rows="2">${esc(A.thinking || "")}</textarea>` : ""}
+    ${q.confidence ? `<div class="qlabel">How sure are you?</div><div class="qconf">${[1,2,3,4,5].map(n => `<button data-c="${n}" class="${A.confidence == n ? "sel" : ""}">${n}</button>`).join("")}</div>` : ""}`;
+  let conf = A.confidence || null;
+  if (locked) body.querySelectorAll("textarea,button").forEach(x => x.disabled = true);
+  else {
+    body.querySelectorAll(".qconf button").forEach(b => b.onclick = () => { conf = +b.dataset.c; body.querySelectorAll(".qconf button").forEach(x => x.classList.toggle("sel", x === b)); });
+    const mic = body.querySelector(".qmic"); if (mic) attachDictation(mic, body.querySelector(".qthink"));
+  }
+  return () => { const t = body.querySelector(".ptext").value; if (!t.trim()) return { error:"Write your prediction first" };
+    const ans = { text:t }; const th = body.querySelector(".qthink"); if (th && th.value.trim()) ans.thinking = th.value.trim(); if (conf) ans.confidence = conf;
+    return { ans, label:`✍ predicted: ${t.trim().split("\n")[0].slice(0, 60)}${conf ? ` · confidence ${conf}/5` : ""}` }; };
 }
 function flashMsg(c, m){ const f = c.querySelector(".qfoot"); const s = document.createElement("span"); s.className = "muted"; s.textContent = m; f.prepend(s); setTimeout(() => s.remove(), 2200); }
 function demoCard(d){

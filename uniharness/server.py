@@ -135,11 +135,15 @@ def create_app(cfg: Config, make_llm, make_brain=None, managed: bool = False) ->
 
         a = get_agent(sid)
         q = a.session.questions.get(qid)
-        if not q or q.get("kind") != "code":
+        if not q or q.get("kind") not in ("code", "predict"):
             raise HTTPException(404)
         body = await request.json()
         import asyncio
 
+        if q["kind"] == "predict":  # "run it" after answering: the snippet as given, never before they've committed
+            if q.get("answer") is None or q.get("language") != "python":
+                raise HTTPException(409, "Answer first.")
+            return await asyncio.to_thread(run_code, q["code"], "", cfg, sid)
         return await asyncio.to_thread(run_code, body.get("code", ""), q.get("tests", ""), cfg, sid)
 
     # ------------------------------------------------------------ side questions
