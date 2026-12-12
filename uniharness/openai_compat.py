@@ -88,6 +88,8 @@ def to_openai_tools(tools: list[dict]) -> list[dict]:
 class OpenAICompatLLM:
     """Implements the same stream() interface as AnthropicLLM, so the normal agent loop drives it."""
 
+    agent_kind = "openai-compatible"
+
     def __init__(self, base_url: str, model: str, api_key: str | None = None, label: str = "OpenAI-compatible", transport=None):
         import httpx
 
@@ -109,14 +111,18 @@ class OpenAICompatLLM:
             raise RuntimeError("Pick a model name for this endpoint in Agent settings.")
         return cls(s["base_url"], s["model"], key, s.get("label", "OpenAI-compatible"))
 
-    def stream(self, system, messages, tools, max_tokens) -> Iterator:
+    def stream(self, system, messages, tools, max_tokens, model: str | None = None, effort: str | None = None) -> Iterator:
+        """model/effort: this conversation's choice for this turn. Effort goes out as OpenAI-style reasoning_effort
+        (low/medium/high; local servers usually ignore fields they don't know)."""
         body = {
-            "model": self.model,
+            "model": model or self.model,
             "messages": to_openai_messages(system, messages),
             "stream": True,
             "max_tokens": max_tokens,
             "stream_options": {"include_usage": True},
         }
+        if effort:
+            body["reasoning_effort"] = effort if effort in ("low", "medium", "high") else "high"
         if tools:
             body["tools"] = to_openai_tools(tools)
         text, calls, usage, finish = "", {}, Usage(), "stop"

@@ -31,6 +31,9 @@ class Session:
     tool_groups: list = field(default_factory=list)  # tool groups loaded in this session (see tools/groups.py)
     agent: str | None = None  # the agent chosen for this conversation (None: the default from settings)
     agent_log: list = field(default_factory=list)  # [{"at": message index, "agent": label}] where the agent changed
+    model: str | None = None  # model chosen for this conversation (None: the agent's configured/default model)
+    effort: str | None = None  # effort level chosen for this conversation (None: the global setting / agent default)
+    context: dict = field(default_factory=dict)  # how full the context window was after the last reply (set_context)
     messages: list = field(default_factory=list)  # Anthropic-format messages
     tool_meta: dict = field(default_factory=dict)  # tool_use_id -> {summary, images} for the UI
     started_at: float = field(default_factory=time.time)
@@ -93,6 +96,11 @@ class Session:
         cur = Usage(**self.usage)
         cur.add(u)
         self.usage = cur.to_dict()
+
+    def set_context(self, used: int, window: int | None, model: str, estimated: bool) -> None:
+        """Record how much of the context window the last request filled (for the UI's meter)."""
+        self.context = {"used": int(used), "window": int(window) if window else None, "model": str(model or ""),
+                        "estimated": bool(estimated), "at": time.time()}
 
     def focus_minutes(self) -> int:
         return int((time.time() - self.focus_started_at) / 60)

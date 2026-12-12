@@ -1,7 +1,8 @@
 """Model access. The agent only needs one operation: stream one assistant turn.
 
 `stream()` is a generator that yields ("text", delta) while the model writes and finally
-("final", TurnResult). Swapping providers (or the fake used in tests) means writing one class.
+("final", TurnResult); it may also yield ("notice", message) for something the learner should know
+(e.g. the model didn't accept the effort setting). Swapping providers (or the fake used in tests) means writing one class.
 """
 
 from __future__ import annotations
@@ -44,6 +45,19 @@ class Usage:
         return dict(self.__dict__)
 
 
+def estimate_tokens(*parts: str) -> int:
+    """Rough token count for text we sent (about 4 UTF-8 bytes per token)."""
+    return sum(len((p or "").encode("utf-8")) for p in parts) // 4
+
+
+def _effort_rejected(e: Exception) -> bool:
+    """A 400 from the API that is about the effort setting (the model doesn't support it, or not that level)."""
+    if getattr(e, "status_code", None) != 400:
+        return False
+    low = str(e).lower()
+    return "effort" in low or "output_config" in low
+
+
 @dataclass
 class TurnResult:
     content: list[dict]  # Anthropic-format content blocks (text / tool_use)
@@ -55,7 +69,8 @@ class LLM(Protocol):
     model: str
 
     def stream(
-        self, system: list[dict], messages: list[dict], tools: list[dict], max_tokens: int
+        self, system: list[dict], messages: list[dict], tools: list[dict], max_tokens: int,
+        model: str | None = None, effort: str | None = None,
     ) -> Iterator[tuple[str, Any]]: ...
 
     def complete(self, prompt: str, max_tokens: int = 400) -> str: ...
@@ -64,6 +79,8 @@ class LLM(Protocol):
 
 
 class AnthropicLLM:
+    agent_kind = "anthropic-api"
+
     def __init__(self, model: str, small_model: str | None = None, brain_model: str | None = None, api_key: str | None = None):
         import anthropic  # imported lazily so tests run without credentials
 
@@ -73,21 +90,37 @@ class AnthropicLLM:
         self.brain_model = brain_model or model
         self.side_usage = Usage()  # background work (knowledge extraction)
 
-    def stream(self, system, messages, tools, max_tokens):
+    @staticmethod
+    def context_window(model: str) -> int | None:
+        return 200_000 if str(model).startswith("claude") else None
+
+    def stream(self, system, messages, tools, max_tokens, model: str | None = None, effort: str | None = None):
+        """model/effort: this conversation's choice for this turn (the backend is shared, so never stored on it)."""
         # Cache the stable prefix (tools + first system block) so long sessions stay cheap.
         if tools:
             tools = [*tools[:-1], {**tools[-1], "cache_control": {"type": "ephemeral"}}]
-        with self.client.messages.stream(
-            model=self.model,
-            max_tokens=max_tokens,
-            system=system,
-            messages=messages,
-            tools=tools,
-        ) as s:
-            for event in s:
-                if event.type == "text":
-                    yield ("text", event.text)
-            final = s.get_final_message()
+        kw = dict(model=model or self.model, max_tokens=max_tokens, system=system, messages=messages, tools=tools)
+        if effort:  # sent as raw body so older SDK versions without the typed parameter still work
+            kw["extra_body"] = {"output_config": {"effort": effort}}
+        started = False
+        try:
+            with self.client.messages.stream(**kw) as s:
+                for event in s:
+                    if event.type == "text":
+                        started = True
+                        yield ("text", event.text)
+                final = s.get_final_message()
+        except Exception as e:
+            if not effort or started or not _effort_rejected(e):
+                raise
+            # this model doesn't take that effort level: answer without it, and say so
+            yield ("notice", f"{kw['model']} doesn't support the effort setting “{effort}”, so this reply uses the model's default effort.")
+            kw.pop("extra_body")
+            with self.client.messages.stream(**kw) as s:
+                for event in s:
+                    if event.type == "text":
+                        yield ("text", event.text)
+                final = s.get_final_message()
         u = final.usage
         usage = Usage(
             input_tokens=u.input_tokens or 0,
@@ -149,10 +182,10 @@ class FakeLLM:
         self.calls: list[dict] = []
         self._n = 0
 
-    def stream(self, system, messages, tools, max_tokens):
+    def stream(self, system, messages, tools, max_tokens, model: str | None = None, effort: str | None = None):
         import copy
 
-        self.calls.append({"system": system, "messages": copy.deepcopy(messages), "tools": tools})
+        self.calls.append({"system": system, "messages": copy.deepcopy(messages), "tools": tools, "model": model, "effort": effort})
         turn = self.script.pop(0) if self.script else [{"type": "text", "text": "(no more script)"}]
         content = []
         for b in turn:

@@ -78,6 +78,19 @@ select{width:100%;font:inherit;font-size:14.5px;padding:7px 9px;border-radius:9p
 .agmenu button.on{background:var(--accent-soft);font-weight:600}
 .agmenu .dot{width:8px;height:8px;border-radius:50%;background:#cbd5e1;flex:none}
 .agmenu .dot.ok{background:#22c55e}
+.agmenu .mesec{padding:0 8px 4px}
+.agmenu .merow{display:flex;align-items:center;gap:8px;margin:5px 0;font-size:13px}
+.agmenu .merow[hidden]{display:none}
+.agmenu .merow > label{width:44px;flex:none;color:var(--muted)}
+.agmenu select,.agmenu input{font:inherit;font-size:13px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:3px 6px;min-width:0}
+.agmenu select{flex:1}
+.agmenu input{flex:1}
+.agmenu .merow button.meset{display:inline-block;width:auto;flex:none;border:1px solid var(--line);padding:3px 9px;font-size:12.5px}
+.agmenu .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.agmenu .seg button{display:inline-block;width:auto;border-radius:0;padding:3px 8px;font-size:12.5px;border-left:1px solid var(--line)}
+.agmenu .seg button:first-child{border-left:0}
+.agsfx{font-size:11px;opacity:.7}
+.agsfx.agmodel{display:inline-block;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
 .agdiv{display:flex;align-items:center;gap:10px;margin:14px 0;color:var(--muted);font-size:12.5px}
 .agdiv::before,.agdiv::after{content:"";flex:1;border-top:1px dashed var(--line)}
 .cdlg .opt{display:block;width:100%;text-align:left;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);padding:10px 12px;margin:7px 0;cursor:pointer;font:inherit}
@@ -150,6 +163,12 @@ textarea{width:100%;border:none;outline:none;resize:none;background:transparent;
 .hint{font-size:12px;color:var(--faint)}
 .send{background:var(--accent);color:#fff;border:none;border-radius:10px;padding:6px 14px;font-weight:600}
 .send:disabled{opacity:.4;cursor:default}
+.cright{display:inline-flex;align-items:center;gap:8px;flex:none}
+.ctxm{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);white-space:nowrap}
+.ctxm[hidden]{display:none}
+.ctxm svg{flex:none}
+.ctxm .ctxfresh{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:7px;padding:1px 7px;font-size:12px;cursor:pointer}
+@media (max-width:700px){ .crow .ctxm .ctxt{display:none} }
 .menu{position:absolute;bottom:100%;left:10px;right:10px;margin-bottom:6px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.12);max-height:320px;overflow-y:auto;display:none;z-index:5}
 .menu div{padding:7px 12px;font-size:14px;cursor:pointer;display:flex;gap:10px}
 .menu div b{font-family:var(--mono);font-weight:500;color:var(--accent);min-width:105px}
@@ -579,7 +598,7 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-
         <div class="crow">
           <span><button class="iconbtn" id="attachBtn" title="Attach photo / PDF">📎</button><button class="iconbtn eqbtn" id="eqBtn" title="Insert an equation (Ctrl+M or Alt+=)">∑</button><button class="iconbtn" id="drawBtn" title="Draw a sketch, circuit or diagram">🖊</button><button class="iconbtn micbtn" id="micBtn" title="Dictate (click to start/stop)">🎤</button><button class="iconbtn" id="langBtn" title="Dictation language" style="font-size:12px">EN</button><input type="file" id="fileInput" multiple hidden accept="image/*,.pdf,.txt,.md,.py,.m,.csv,.tex"></span>
           <span class="hint" id="hint">Enter to send · Shift+Enter new line</span>
-          <button class="send" id="sendBtn">Send</button>
+          <span class="cright"><span class="ctxm" id="ctxMeter" hidden></span><button class="send" id="sendBtn">Send</button></span>
         </div>
       </div>
     </div>
@@ -686,6 +705,7 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-
   <b>Which agent runs your tutor?</b> <span class="muted">· the teaching system, brain and tools stay the same</span>
   <div class="agentlist" id="agentList"></div>
   <div class="frow"><label for="agModel">Model</label><input id="agModel" placeholder="leave empty for the agent's default"></div>
+  <div class="frow"><label for="agEffort">Default effort</label><select id="agEffort"><option value="">Default</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="xhigh">XHigh</option><option value="max">Max</option></select></div>
   <div class="agentsub" id="agOpenai" hidden>
     <h5>Endpoint</h5>
     <div class="frow"><label>Preset</label><select id="agPreset"></select></div>
@@ -879,7 +899,8 @@ function applyState(st){
   $("#modeBadge").hidden = !st.skill; if (st.skill) $("#modeBadge").textContent = st.skill + " ✕";
   $("#probeBadge").hidden = st.phase !== "probe";
   $("#brainCount").textContent = (st.brain && st.brain.nodes) || 0;
-  if (st.agent){ $("#agentName").innerHTML = esc(st.agent) + (st.agent_own ? ' <span style="font-size:11px;opacity:.7">· this chat</span>' : ""); $("#agentBtn").title = st.agent_own ? `${st.agent} (picked for this conversation)` : `${st.agent} (default). Click to change it for this conversation`; }
+  if (st.agent) renderAgentLabel(st);
+  renderCtx(st);
   if (st.recall) onRecall(st.recall);
   if (st.flashcards) $("#fcCount").textContent = st.flashcards.due;
   renderUpcoming(st); renderExam(st.exam);
@@ -931,6 +952,36 @@ function applyState(st){
   $("#progSec").hidden = !html; $("#prog").innerHTML = html;
   tickTimer();
   loadHistory();
+}
+function renderAgentLabel(st){  // 🤖 button: agent, plus this conversation's own model / effort
+  let h = esc(st.agent);
+  if (st.model_own) h += ` <span class="agsfx agmodel">· ${esc(st.model)}</span>`;
+  if (st.effort_own) h += ` <span class="agsfx">· ${esc(st.effort)}</span>`;
+  if (st.agent_own && !st.model_own && !st.effort_own) h += ` <span class="agsfx">· this chat</span>`;
+  $("#agentName").innerHTML = h;
+  $("#agentBtn").title = (st.model_own || st.effort_own)
+    ? `${st.agent}${st.model_own ? ` · model ${st.model}` : ""}${st.effort_own ? ` · effort ${st.effort}` : ""} (this conversation)`
+    : st.agent_own ? `${st.agent} (picked for this conversation)` : `${st.agent} (default). Click to change it for this conversation`;
+}
+function fmtTok(n){ n = n || 0; return n >= 999500 ? (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M" : n >= 1000 ? Math.round(n / 1000) + "k" : String(n); }
+function renderCtx(st){  // context meter next to Send
+  const el = $("#ctxMeter"), c = st && st.context;
+  if (!c){ el.hidden = true; el.innerHTML = ""; return; }
+  const used = c.used || 0, win = c.window || 0, f = win ? Math.min(1, used / win) : null;
+  const col = f == null || f < .7 ? "var(--accent)" : f < .9 ? "#d97706" : "#dc2626";
+  const R = 5.5, C = 2 * Math.PI * R;
+  const arc = f == null ? "" : `<circle cx="7" cy="7" r="${R}" fill="none" stroke="${col}" stroke-width="2.5" stroke-dasharray="${(f * C).toFixed(2)} ${C.toFixed(2)}" transform="rotate(-90 7 7)"/>`;
+  const text = win ? `${fmtTok(used)} / ${fmtTok(win)}` : c.estimated ? `≈${fmtTok(used)} sent` : fmtTok(used);
+  const n = x => x.toLocaleString("en-US");
+  el.title = c.estimated
+    ? `About ${n(used)} tokens were sent with your last message: instructions, tools and the recent conversation (only the last ~24k characters of history go to this agent).`
+    : win ? `Context: ${n(used)} of ${n(win)} tokens used by the last reply.${/^Claude Code/.test(st.agent || "") ? " Claude Code compacts older parts automatically." : ""}`
+    : `Context: ${n(used)} tokens used by the last reply.`;
+  el.style.color = f == null || f < .7 ? "var(--muted)" : col;
+  el.innerHTML = `<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="${R}" fill="none" stroke="var(--line)" stroke-width="2.5"/>${arc}</svg><span class="ctxt">${esc(text)}</span>`
+    + (f != null && f >= .8 ? `<button class="ctxfresh" title="Start a new chat; this one is wrapped up into memory first, so the tutor still knows what you covered.">Fresh chat</button>` : "");
+  const fb = el.querySelector(".ctxfresh"); if (fb) fb.onclick = e => { e.stopPropagation(); newSession(); };
+  el.hidden = false;
 }
 function tickTimer(){
   const st = state.st; if (!st) return;
@@ -2742,6 +2793,7 @@ async function openAgents(){
       <div class="det">${esc(a.detail)}</div></div></label>`).join("");
   $("#agentList").querySelectorAll("input").forEach(r => r.onchange = () => { AG.sel = r.value; agentFields(); });
   $("#agModel").value = s.model || "";
+  $("#agEffort").value = s.effort || "";
   const o = s.openai_compatible, P = AG.info.endpoint_presets;
   $("#agPreset").innerHTML = Object.entries(P).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join("") + `<option value="other">Other…</option>`;
   $("#agPreset").value = o.preset in P ? o.preset : "other";
@@ -2767,21 +2819,71 @@ function agentDivider(text){
   const d = document.createElement("div"); d.className = "agdiv";
   d.innerHTML = `<span>🤖 ${esc(text)} · it has the whole conversation so far</span>`; return d;
 }
+const EFFORT_LABEL = { low:"Low", medium:"Medium", high:"High", xhigh:"XHigh", max:"Max" };
+async function setSessionModel(patch){  // POST both values so changing one never resets the other
+  const st = state.st || {};
+  const body = { model: st.model_own ? st.model : null, effort: st.effort_own ? st.effort : null, ...patch };
+  const res = await fetch(`/api/sessions/${state.sid}/model`, { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify(body) });
+  let d = {}; try { d = await res.json(); } catch (_) {}
+  if (!res.ok || !d.state){ flash("⚠ " + (d.detail || d.error || "Couldn't change it")); return false; }
+  applyState(d.state); return true;
+}
+function modelEffortHtml(info, st){  // "Model & effort · this conversation" section of the 🤖 menu
+  const key = st.agent_own ? st.agent_key : info.settings.agent;
+  const ag = info.agents.find(a => a.key === key) || { models:[], efforts:[] };
+  const models = ag.models || [], efforts = ag.efforts || [];
+  const own = st.model_own ? st.model : "";
+  const defModel = info.settings.model && info.settings.agent === key ? info.settings.model : "agent's default";
+  const opts = [`<option value="">Default · ${esc(defModel)}</option>`,
+    ...models.map(x => `<option value="${esc(x)}" ${x === own ? "selected" : ""}>${esc(x)}</option>`),
+    ...(own && !models.includes(own) ? [`<option value="${esc(own)}" selected>${esc(own)}</option>`] : []),
+    `<option value="__other">Other…</option>`];
+  const effSel = st.effort_own ? st.effort : "";
+  const effRow = efforts.length
+    ? `<span class="seg">${["", ...efforts].map(e => `<button data-eff="${e}" class="${e === effSel ? "on" : ""}">${e ? EFFORT_LABEL[e] || esc(e) : "Default"}</button>`).join("")}</span>`
+    : `<span class="muted" style="font-size:12.5px">This agent has no effort setting</span>`;
+  return `<div class="muted" style="font-size:11.5px;padding:2px 8px 4px">Model & effort · this conversation</div>
+    <div class="mesec">
+      <div class="merow"><label>Model</label><select id="meModel">${opts.join("")}</select></div>
+      <div class="merow" id="meOther" hidden><label></label><input id="meModelIn" placeholder="model name, e.g. gpt-5.5-codex"><button class="meset" id="meSet">Set</button></div>
+      <div class="merow"><label>Effort</label>${effRow}</div>
+      <div class="muted" style="font-size:11.5px;margin-top:4px">Lower = faster and uses less of your plan. Raise it for hard proofs and debugging.</div>
+    </div>`;
+}
 async function agentMenu(){  // which agent answers in THIS conversation
   document.querySelectorAll(".hmenu").forEach(x => x.remove());
-  const info = await (await fetch("/api/agents")).json();
-  const st = state.st || {}, def = info.agents.find(a => a.key === info.settings.agent) || { label:"default" };
-  const cur = st.agent_own ? st.agent_key : null;
   const m = document.createElement("div"); m.className = "hmenu agmenu";
-  m.innerHTML = `<div class="muted" style="font-size:11.5px;padding:2px 8px 4px">Agent for this conversation</div>
+  m.addEventListener("click", e => e.stopPropagation());  // controls inside keep the menu open
+  let info, cur;
+  const fill = async () => {
+    info = await (await fetch("/api/agents")).json();
+    const st = state.st || {}, def = info.agents.find(a => a.key === info.settings.agent) || { label:"default" };
+    cur = st.agent_own ? st.agent_key : null;
+    m.innerHTML = `<div class="muted" style="font-size:11.5px;padding:2px 8px 4px">Agent for this conversation</div>
     <button data-a="" class="${cur ? "" : "on"}"><span class="dot ok"></span>Default · ${esc(def.label)}</button>
     ${info.agents.filter(a => a.key !== info.settings.agent).map(a => `<button data-a="${a.key}" class="${cur === a.key ? "on" : ""}" ${a.ready ? "" : `title="${esc(a.detail || "not set up yet")}"`}><span class="dot ${a.ready ? "ok" : ""}"></span>${esc(a.label)}${a.ready ? "" : ` <span class="muted" style="font-size:11.5px">· not set up</span>`}</button>`).join("")}
     <div style="border-top:1px solid var(--line);margin:4px 0"></div>
+    ${modelEffortHtml(info, st)}
+    <div style="border-top:1px solid var(--line);margin:4px 0"></div>
     <button data-set="1">⚙ Default agent & settings…</button>`;
-  document.body.appendChild(m);
-  const r = $("#agentBtn").getBoundingClientRect();
-  m.style.left = Math.max(8, Math.min(r.left, innerWidth - 260)) + "px";
-  m.style.top = (r.bottom + 6 + m.offsetHeight > innerHeight ? r.top - m.offsetHeight - 6 : r.bottom + 6) + "px";
+    wire();
+  };
+  const place = () => {
+    const r = $("#agentBtn").getBoundingClientRect();
+    m.style.left = Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8)) + "px";
+    m.style.top = (r.bottom + 6 + m.offsetHeight > innerHeight ? Math.max(8, r.top - m.offsetHeight - 6) : r.bottom + 6) + "px";
+  };
+  const change = async patch => { if (await setSessionModel(patch)) await fill(); };
+  const wire = () => {
+  const sel = m.querySelector("#meModel"), other = m.querySelector("#meOther"), inp = m.querySelector("#meModelIn");
+  sel.onchange = () => {
+    if (sel.value === "__other"){ other.hidden = false; inp.focus(); return; }
+    other.hidden = true; change({ model: sel.value || null });
+  };
+  const submit = () => { const v = inp.value.trim(); if (v) change({ model: v }); };
+  m.querySelector("#meSet").onclick = submit;
+  inp.onkeydown = e => { if (e.key === "Enter"){ e.preventDefault(); submit(); } };
+  m.querySelectorAll("[data-eff]").forEach(b => b.onclick = () => change({ effort: b.dataset.eff || null }));
   m.querySelector("[data-set]").onclick = () => { m.remove(); openAgents(); };
   m.querySelectorAll("[data-a]").forEach(b => b.onclick = async () => {
     m.remove();
@@ -2793,11 +2895,13 @@ async function agentMenu(){  // which agent answers in THIS conversation
     if ($("#thread").querySelector(".msg")) $("#thread").appendChild(agentDivider(`Switched to ${d.state.agent}`));
     flash(`This conversation now uses ${d.state.agent}`);
   });
-  setTimeout(() => document.addEventListener("click", function off(e){ if (!m.contains(e.target)){ m.remove(); document.removeEventListener("click", off); } }), 0);
+  };
+  await fill(); document.body.appendChild(m); place();
+  setTimeout(() => document.addEventListener("click", function off(e){ if (!m.isConnected || !m.contains(e.target)){ m.remove(); document.removeEventListener("click", off); } }), 0);
 }
 $("#agentCancel").onclick = () => $("#agentDlg").close();
 $("#agentSave").onclick = async () => {
-  const body = { agent: AG.sel, model: $("#agModel").value.trim(), brain_agent: $("#agBrain").value,
+  const body = { agent: AG.sel, model: $("#agModel").value.trim(), effort: $("#agEffort").value, brain_agent: $("#agBrain").value,
     openai_compatible: { preset: $("#agPreset").value, base_url: $("#agBase").value.trim(), api_key_env: $("#agKeyEnv").value.trim(), model: $("#agOModel").value.trim() },
     custom: { command: $("#agCmd").value.trim(), label: "Custom agent" },
     web: { enabled: $("#agWeb").value === "on", provider: $("#agWebProv").value, native: $("#agWebNative").value === "on" } };
@@ -2806,8 +2910,7 @@ $("#agentSave").onclick = async () => {
   const d = await r.json();
   if (!r.ok || !d.ok){ $("#agentMsg").textContent = "⚠ " + (d.error || d.detail || "Could not switch"); return; }
   $("#agentDlg").close();
-  const label = AG.info.agents.find(a => a.key === AG.sel).label;
-  $("#agentName").textContent = label;
+  try { const p = await (await fetch(`/api/sessions/${state.sid}`)).json(); applyState(p.state); } catch(e) {}  // relabel with this chat's model/effort
 };
 
 /* ---------------- boot ---------------- */

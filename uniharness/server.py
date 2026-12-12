@@ -888,6 +888,9 @@ def create_app(cfg: Config, make_llm, make_brain=None, managed: bool = False) ->
             raise HTTPException(400, "agent switching is disabled in this mode")
         body = await request.json()
         s = {**B.load_settings(cfg), **body}
+        s["effort"] = s.get("effort") or ""
+        if s["effort"] not in ("", *B.EFFORTS):
+            return JSONResponse({"ok": False, "error": f"Unknown effort level {s['effort']!r}: use one of {', '.join(B.EFFORTS)}, or empty for the agent's default."}, status_code=400)
         try:
             new_llm = B.make_backend(cfg, s)
             new_brain = B.make_brain_backend(cfg, s) or new_llm
@@ -934,6 +937,36 @@ def create_app(cfg: Config, make_llm, make_brain=None, managed: bool = False) ->
                 old_label = log.pop().get("from", old_label)
             if a.session.messages and label != old_label:
                 log.append({"at": n, "agent": label, "from": old_label})
+            a.session.save(cfg.sessions_dir)
+        finally:
+            lk.release()
+        return payload(a)
+
+    @app.post("/api/sessions/{sid}/model")
+    async def session_model(sid: str, request: Request):
+        """Pick the model and/or effort level for this conversation only. A key left out stays as it is;
+        null or "" goes back to the default (global setting, then the agent's own)."""
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise HTTPException(400, "send a JSON object")
+        a = get_agent(sid)
+        model, effort = body.get("model"), body.get("effort")
+        if "model" in body and model not in (None, "") and not B.valid_model(model):
+            raise HTTPException(400, "A model name is 1–80 characters of letters, digits and . _ : / @ + -")
+        if "effort" in body and effort not in (None, ""):
+            kind = B.backend_kind(a.llm) or a.session.agent or B.load_settings(cfg)["agent"]
+            allowed = B.AGENT_EFFORTS.get(kind, B.EFFORTS)
+            if effort not in allowed:
+                label = B.AGENTS.get(kind, {}).get("label", kind)
+                raise HTTPException(400, f"{label} doesn't take effort {effort!r}" + (f": use one of {', '.join(allowed)}." if allowed else " (it has no effort setting)."))
+        lk = locks[sid]
+        if not lk.acquire(blocking=False):
+            raise HTTPException(409, "Wait for the current reply to finish, then change it.")
+        try:
+            if "model" in body:
+                a.session.model = model or None
+            if "effort" in body:
+                a.session.effort = effort or None
             a.session.save(cfg.sessions_dir)
         finally:
             lk.release()

@@ -124,6 +124,9 @@ def parse_codex(line: dict, rec: TurnRecorder, state: dict) -> None:
     elif t == "turn.completed":
         u = line.get("usage") or {}
         rec.session.add_usage(Usage(u.get("input_tokens", 0) or 0, u.get("output_tokens", 0) or 0, u.get("cached_input_tokens", 0) or 0))
+        win = line.get("model_context_window") or u.get("model_context_window")  # only if this Codex version reports it
+        if isinstance(win, int) and win > 0:
+            state["context_window"] = win
     elif t == "turn.failed":
         state["error"] = (line.get("error") or {}).get("message") or "Codex turn failed"
     elif t == "error":
@@ -170,7 +173,7 @@ class CLIAgentBackend:
         self.native_web = native_web
         if kind not in PRESETS:
             raise ValueError(f"unknown agent {kind}")
-        self.kind = kind
+        self.kind = self.agent_kind = kind
         self.preset = PRESETS[kind]
         self.model = model or kind
         self._model_arg = model
@@ -179,17 +182,22 @@ class CLIAgentBackend:
         self.side_usage = Usage()
 
     # -- command construction ---------------------------------------------------------
-    def build_command(self, url: str, tool_names: list[str], workdir: Path, system_file: Path, prompt_file: Path, images: list[str]) -> tuple[list[str], dict, bool]:
-        """Return (argv, extra_env, prompt_via_stdin)."""
+    def build_command(self, url: str, tool_names: list[str], workdir: Path, system_file: Path, prompt_file: Path, images: list[str],
+                      model: str | None = None, effort: str | None = None) -> tuple[list[str], dict, bool]:
+        """Return (argv, extra_env, prompt_via_stdin). model/effort: this conversation's choice for this turn
+        (falls back to the backend's configured model; Gemini CLI and custom agents have no effort option)."""
         env: dict[str, str] = {}
+        model = model or self._model_arg
         if self.kind == "codex":
             argv = [self.binary, *(["--search"] if self.native_web else []), "exec", "--json", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-C", str(workdir),
                     "-c", f'mcp_servers.uh.url="{url}"', "-c", "mcp_servers.uh.startup_timeout_sec=30",
                     "-c", "mcp_servers.uh.tool_timeout_sec=180", "-c", 'approval_policy="never"']
             for n in tool_names:
                 argv += ["-c", f'mcp_servers.uh.tools.{n}.approval_mode="approve"']
-            if self._model_arg:
-                argv += ["-m", self._model_arg]
+            if model:
+                argv += ["-m", model]
+            if effort:  # Codex's levels top out at xhigh
+                argv += ["-c", f'model_reasoning_effort="{"xhigh" if effort == "max" else effort}"']
             for img in images:
                 argv += ["-i", img]
             return argv, env, True
@@ -204,13 +212,13 @@ class CLIAgentBackend:
             env["GEMINI_CLI_TRUST_WORKSPACE"] = "true"
             argv = [self.binary, "--output-format", "stream-json", "--skip-trust", "--allowed-mcp-server-names", "uh",
                     "-p", "Respond to the learner_message above, following your instructions."]
-            if self._model_arg:
-                argv += ["-m", self._model_arg]
+            if model:
+                argv += ["-m", model]
             return argv, env, True
         # custom
         if not self.command:
             raise RuntimeError("Custom agent needs a command template (Agent settings).")
-        filled = self.command.format(mcp_url=url, prompt_file=prompt_file, system_file=system_file, workdir=workdir, model=self._model_arg or "")
+        filled = self.command.format(mcp_url=url, prompt_file=prompt_file, system_file=system_file, workdir=workdir, model=model or "")
         argv = shlex.split(filled)
         return argv, env, "{prompt_file}" not in self.command
 
@@ -242,10 +250,18 @@ class CLIAgentBackend:
         prompt_file = workdir / "prompt.md"
         prompt_file.write_text(full_prompt, encoding="utf-8")
 
+        from .backends import turn_choice
+        from .llm import estimate_tokens
+
+        model, effort = turn_choice(agent, self.kind)  # this conversation's choice, read per turn (the backend is shared)
+        # Stateless: everything is re-sent each turn, so the context is what we send (estimated; the CLIs don't say).
+        tools_json = json.dumps([t.spec() for t in agent.tools.values()], ensure_ascii=False)
+        sent_tokens = estimate_tokens(system, tools_json, user)
         host = ToolHost.get()
         token = host.bind(TurnBinding(agent.tools, rec.make_handler))
         try:
-            argv, extra_env, via_stdin = self.build_command(host.url(token), list(agent.tools), workdir, system_file, prompt_file, images)
+            argv, extra_env, via_stdin = self.build_command(host.url(token), list(agent.tools), workdir, system_file, prompt_file, images,
+                                                            model=model, effort=effort)
         except Exception as e:
             host.unbind(token)
             yield {"type": "error", "message": str(e)}
@@ -293,6 +309,7 @@ class CLIAgentBackend:
                 elif parser is parse_plain:
                     rec.add_text(raw + "\n")
             proc.wait()
+            rec.session.set_context(sent_tokens, state.get("context_window"), model or self._model_arg or self.model, True)
             if state.get("error") or (proc.returncode != 0 and not rec.session.messages[-1]["role"] == "assistant"):
                 detail = state.get("error") or state.get("last_warning") or "\n".join(stderr_tail[-8:]) or f"exit code {proc.returncode}"
                 events.put({"type": "error", "message": explain_error(detail, self.preset.label, self.preset.login_hint)})
@@ -322,6 +339,8 @@ class CLIAgentBackend:
         from .session import Session
 
         class _Dummy:  # minimal agent stand-in: no tools, no history
+            side_call = True  # background/side work: keeps the backend's own model, no conversation effort
+
             def __init__(self, cfg):
                 self.cfg, self.session, self.tools = cfg, Session(), {}
 

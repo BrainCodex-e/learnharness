@@ -202,6 +202,12 @@ Claude Code keeps its own copy of a conversation. If another agent answered in b
 
 Every message carries a small core of tools (question cards, Python, memory, materials, modes). The rest come in groups (plan map, practice panels, circuits, optics, slides, homework/exams, web), each with its own instructions. A group loads when the mode needs it, when your message is clearly about it ("RC circuit", "עדשה"), or when the tutor asks for it (`more_tools`). Once loaded, a group stays for the rest of the session. In a fresh session this roughly halves the fixed per-message overhead (tool descriptions plus system prompt, measured in characters).
 
+## Model, effort and context
+
+- In the 🤖 menu, **Model & effort** sets these for this conversation only. Use a faster model or lower effort for quick questions, and raise it for proofs and debugging. Claude Code and the Anthropic API support Low to Max; Codex Low to XHigh; OpenAI-style endpoints Low to High; Gemini CLI has no effort setting. The default effort for new conversations is in *Default agent & settings…*.
+- If a model refuses an effort level, the reply uses the model's default, you're told once, and that level isn't sent again for that model.
+- The **context meter** next to Send shows how full the context was on the last reply: an exact count of the window for Claude Code and the API; an estimate of what was sent for Codex and Gemini. From 80% a **Fresh chat** button appears; the old chat is wrapped up into memory first.
+
 ## Presentations (`/present`)
 
 The tutor builds talks you'll actually give, like a final-project defence or a seminar, using Claude's presentation method. It agrees an outline with you first (one message per slide, titles that state the point, about 1.5–2 min per slide). Then it builds the slides with a theme picked for your topic, a visual on every slide (numbers, equations, steps, comparisons, real charts, your plots) and speaker notes. It checks that every slide fits and that the timing matches your talk length.

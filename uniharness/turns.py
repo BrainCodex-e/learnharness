@@ -53,6 +53,9 @@ class TurnRecorder:
         self.last_msg_id: str | None = None
         self.streamed_text = False
         self.errored = False  # an error was already shown for this turn
+        self.last_usage: dict | None = None  # usage of the latest top-level request (= the current context size)
+        self.last_model: str | None = None
+        self.model_hint: str | None = None  # the model we asked for, if the messages don't name one
 
     def emit(self, ev: dict) -> None:
         self.events.put(ev)
@@ -76,6 +79,8 @@ class TurnRecorder:
         elif isinstance(msg, sdk.AssistantMessage):
             if msg.parent_tool_use_id or msg.error:
                 return  # sub-agent chatter, or an API error the ResultMessage will report
+            if msg.usage:  # per request, unlike the ResultMessage's turn total: the last one is the live context
+                self.last_usage, self.last_model = dict(msg.usage), msg.model or self.last_model
             blocks = []
             for b in msg.content:
                 if isinstance(b, sdk.TextBlock):
@@ -109,12 +114,28 @@ class TurnRecorder:
                     u.get("cache_creation_input_tokens", 0) or 0,
                 )
             )
+            self._record_context(msg)
             if msg.subtype == "error_max_turns":
                 self.emit({"type": "text", "text": "\n\n*(I hit my step limit for one message. Say “continue” to keep going.)*"})
             elif msg.is_error:
                 detail = msg.result or "; ".join(map(str, msg.errors or [])) or msg.subtype
                 self.emit({"type": "error", "message": explain_error(str(detail))})
                 self.errored = True
+
+    def _record_context(self, result) -> None:
+        """Context after a Claude Code turn: the last request's prompt (input + cache read + cache write); the window
+        from model_usage (the entry that read the most input, i.e. the main model rather than a helper)."""
+        u = self.last_usage
+        if not u:
+            return
+        used = sum(int(u.get(k, 0) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+        window, best = None, -1
+        for name, mu in (getattr(result, "model_usage", None) or {}).items():
+            mu = mu if isinstance(mu, dict) else getattr(mu, "__dict__", {})
+            n = int(mu.get("inputTokens", 0) or 0)
+            if n > best:
+                best, window = n, mu.get("contextWindow") or None
+        self.session.set_context(used, window, self.last_model or self.model_hint or "", False)
 
     # --- tool execution ----------------------------------------------------
     def _claim_use(self, name: str, args: dict) -> dict:

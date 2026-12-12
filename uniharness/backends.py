@@ -13,6 +13,7 @@ The teaching system (probe, brain, learner model, skills, tools) is identical fo
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -28,9 +29,23 @@ AGENTS = {
     "anthropic-api": {"label": "Anthropic API key", "plan": "pay as you go", "login": "set ANTHROPIC_API_KEY"},
 }
 
+EFFORTS = ["low", "medium", "high", "xhigh", "max"]
+# Effort levels each agent understands (the UI offers these; a conversation's choice is validated against them).
+AGENT_EFFORTS = {
+    "claude-code": EFFORTS,
+    "codex": ["low", "medium", "high", "xhigh"],
+    "gemini": [],  # Gemini CLI has no effort option
+    "custom": [],
+    "openai-compatible": ["low", "medium", "high"],  # OpenAI-style reasoning_effort
+    "anthropic-api": EFFORTS,
+}
+ANTHROPIC_DEFAULT_MODEL = "claude-opus-5-5"
+MODEL_RE = re.compile(r"[A-Za-z0-9._:/@+-]{1,80}")
+
 DEFAULT_SETTINGS = {
     "agent": "claude-code",
     "model": "",  # empty = the agent's default
+    "effort": "",  # empty = the agent's default; otherwise one of EFFORTS (mapped to what each agent supports)
     "brain_agent": "same",  # which agent extracts knowledge into the brain in the background
     "brain_model": "",
     "openai_compatible": {"preset": "ollama", "base_url": "http://localhost:11434/v1", "api_key_env": "", "model": "qwen3:14b"},
@@ -67,7 +82,69 @@ def load_settings(cfg) -> dict:
         merged["brain_model"] = os.environ["UNIHARNESS_BRAIN_MODEL"]
     if merged["agent"] not in AGENTS:
         merged["agent"] = "claude-code"
+    if merged.get("effort") not in EFFORTS:
+        merged["effort"] = ""
     return merged
+
+
+# ---------------------------------------------------------------------------- model & effort per conversation
+
+def map_effort(kind: str | None, effort: str | None) -> str | None:
+    """An effort level as this agent understands it; None leaves it to the agent. Levels above what an agent
+    offers become its strongest one (Codex: max -> xhigh; OpenAI-style: xhigh/max -> high)."""
+    if not effort or effort not in EFFORTS:
+        return None
+    if kind not in AGENT_EFFORTS:  # a backend we don't know (tests, fakes): pass it through
+        return effort
+    ok = AGENT_EFFORTS[kind]
+    if not ok:
+        return None
+    return effort if effort in ok else ok[-1]
+
+
+def backend_kind(llm) -> str | None:
+    return getattr(llm, "agent_kind", None)
+
+
+def turn_choice(agent, kind: str | None) -> tuple[str | None, str | None]:
+    """(model, effort) for one turn of this conversation: the conversation's own choice, else the global setting,
+    else None (the agent's default). Read when the turn runs, because backends are shared between conversations.
+
+    The global `model` setting is already the backend's own configured model (make_backend), so None here means
+    "use the backend's model"."""
+    if getattr(agent, "side_call", False):  # background/side calls keep their own model and effort
+        return None, None
+    sess = getattr(agent, "session", None)
+    model = getattr(sess, "model", None) or None
+    effort = getattr(sess, "effort", None) or None
+    if not effort and getattr(agent, "cfg", None) is not None:
+        effort = load_settings(agent.cfg).get("effort") or None
+    return model, map_effort(kind, effort)
+
+
+def configured_model(llm) -> str | None:
+    """The model a backend runs when the conversation doesn't pick one (None: the agent's own default)."""
+    if hasattr(llm, "_model_arg"):  # Claude Code / CLI agents: None or "" means the agent decides
+        return getattr(llm, "_model_arg") or None
+    return getattr(llm, "model", None) or None
+
+
+def valid_model(name) -> bool:
+    return isinstance(name, str) and bool(MODEL_RE.fullmatch(name))
+
+
+def agent_models(kind: str, s: dict) -> list[str]:
+    """Model name suggestions for the UI (any other name can be typed)."""
+    own = s.get("model") if s.get("agent") == kind else ""
+    if kind == "claude-code":
+        out = ["opus", "sonnet", "haiku"]
+    elif kind == "anthropic-api":
+        out = [own or ANTHROPIC_DEFAULT_MODEL, "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
+    elif kind == "openai-compatible":
+        out = [own or (s.get("openai_compatible") or {}).get("model") or ""]
+    else:  # codex, gemini, custom
+        out = [own or ""]
+    return list(dict.fromkeys(m for m in out if m))
 
 
 def save_settings(cfg, s: dict) -> None:
@@ -111,7 +188,7 @@ def make_backend(cfg, s: dict | None = None, kind: str | None = None, model: str
             raise RuntimeError("Set ANTHROPIC_API_KEY to use the Anthropic API.")
         from .llm import AnthropicLLM
 
-        return AnthropicLLM(model or "claude-opus-5-5", cfg.small_model, s.get("brain_model") or "claude-sonnet-5-5")
+        return AnthropicLLM(model or ANTHROPIC_DEFAULT_MODEL, cfg.small_model, s.get("brain_model") or "claude-sonnet-5-5")
     raise RuntimeError(f"Unknown agent {kind}")
 
 
@@ -134,7 +211,8 @@ def _run(argv: list[str], timeout: int = 8) -> tuple[int, str]:
 def agent_status(cfg, kind: str, s: dict | None = None) -> dict:
     """Is this agent usable right now? Cheap checks only (no model calls)."""
     s = s or load_settings(cfg)
-    info = {"key": kind, **AGENTS[kind], "ready": False, "detail": ""}
+    info = {"key": kind, **AGENTS[kind], "ready": False, "detail": "",
+            "efforts": list(AGENT_EFFORTS[kind]), "models": agent_models(kind, s)}
     if kind == "claude-code":
         try:
             import claude_agent_sdk  # noqa: F401

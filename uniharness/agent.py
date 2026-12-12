@@ -567,16 +567,29 @@ class Agent:
                 self._loaded_mid = []
             return
 
+        from . import backends as B
+
+        model, effort = B.turn_choice(self, B.backend_kind(self.llm))  # this conversation's choice, read per turn
+        which = model or B.configured_model(self.llm) or ""
+        no_effort = self.__dict__.setdefault("_no_effort", set())  # models that refused an effort level (asked once, not every turn)
+        if (which, effort) in no_effort:
+            effort = None
+        extra = {k: v for k, v in (("model", model), ("effort", effort)) if v}
         for step in range(self.cfg.max_steps):
             tool_specs = [t.spec() for t in self.tools.values()]  # tools loaded mid-turn (more_tools) appear on the next step
             result: TurnResult | None = None
-            for kind, payload in self.llm.stream(self.system_prompt(), self._trimmed_messages(), tool_specs, self.cfg.max_tokens):
+            system, msgs = self.system_prompt(), self._trimmed_messages()
+            for kind, payload in self.llm.stream(system, msgs, tool_specs, self.cfg.max_tokens, **extra):
                 if kind == "text":
                     yield {"type": "text", "text": payload}
+                elif kind == "notice":  # the model refused the effort setting and answered without it: say so once
+                    no_effort.add((which, extra.pop("effort", None)))
+                    yield {"type": "error", "message": payload}
                 elif kind == "final":
                     result = payload
             assert result is not None
             s.add_usage(result.usage)
+            self._record_context(result.usage, system, msgs, tool_specs, model)
             s.messages.append({"role": "assistant", "content": result.content or [{"type": "text", "text": "…"}]})
 
             uses = [b for b in result.content if b.get("type") == "tool_use"]
@@ -625,6 +638,18 @@ class Agent:
 
         yield {"type": "text", "text": "\n\n*(I hit my step limit for one message. Say “continue” to keep going.)*"}
 
+    def _record_context(self, usage, system: list, msgs: list, tools: list, model: str | None) -> None:
+        """API path: the last request's prompt size is the current context (input + cache read + cache write).
+        Endpoints that report no usage get an estimate of what was sent."""
+        from .llm import estimate_tokens
+
+        name = model or getattr(self.llm, "model", "") or ""
+        used, estimated = usage.input_tokens + usage.cache_read + usage.cache_write, False
+        if not used:
+            used, estimated = estimate_tokens(_payload_text(system), _payload_text(tools), _payload_text(msgs)), True
+        win = getattr(self.llm, "context_window", None)
+        self.session.set_context(used, win(name) if callable(win) else None, name, estimated)
+
     def _run_tool(self, tool: Tool | None, use: dict) -> ToolResult:
         if tool is None:
             return ToolResult(f"Unknown tool {use['name']}", is_error=True, summary="unknown tool")
@@ -658,7 +683,10 @@ class Agent:
         return None
 
     def _state_event(self) -> Event:
-        st = self.session.ui_state(self.llm.model)
+        from . import backends as B
+
+        sess = self.session
+        st = sess.ui_state(sess.model or self.llm.model)
         st["learner"] = self.learner.overview()
         st["session_knowledge"] = [
             {"id": n["id"], "statement": n["statement"], "kind": n["kind"]} for n in self.brain.session_nodes(self.session.id)
@@ -697,6 +725,12 @@ class Agent:
         st["agent"] = getattr(self.llm, "agent_label", None) or type(self.llm).__name__
         st["agent_key"] = self.session.agent
         st["agent_own"] = bool(self.session.agent)
+        # Effective model and effort for this conversation (None: the agent's default) and whether it picked them.
+        st["model"] = sess.model or B.configured_model(self.llm)
+        st["model_own"] = bool(sess.model)
+        st["effort"] = B.map_effort(B.backend_kind(self.llm), sess.effort or B.load_settings(self.cfg).get("effort") or None)
+        st["effort_own"] = bool(sess.effort)
+        st["context"] = sess.context or None
         st["courses"] = self.materials.courses()
         a = (load_profile(self.cfg.profile_path).get("adhd") or {})
         st["break_every"] = a.get("break_every_minutes") if a.get("enabled") else None
@@ -791,6 +825,21 @@ class Agent:
                 else:
                     out.append(item)
         return out
+
+
+def _payload_text(obj) -> str:
+    """JSON of a request part for token estimates, with base64 image/PDF data left out (it isn't billed as text)."""
+
+    def strip(x):
+        if isinstance(x, dict):
+            if x.get("type") == "base64":
+                return {k: v for k, v in x.items() if k != "data"}
+            return {k: strip(v) for k, v in x.items()}
+        if isinstance(x, list):
+            return [strip(v) for v in x]
+        return x
+
+    return json.dumps(strip(obj), ensure_ascii=False)
 
 
 def _preview(inp: dict) -> str:

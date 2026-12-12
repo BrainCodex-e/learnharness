@@ -57,6 +57,7 @@ class SubscriptionBackend:
     """Drop-in replacement for AnthropicLLM that runs on your Claude plan via Claude Code."""
 
     billing = "subscription"
+    agent_kind = "claude-code"
 
     def __init__(self, model: str | None = None, brain_model: str | None = None, cli_path: str | None = None, native_web: bool = True):
         self.native_web = native_web  # Claude Code's own WebSearch/WebFetch (read-only) on top of ours
@@ -79,6 +80,14 @@ class SubscriptionBackend:
         opts.update(kw)
         return sdk.ClaudeAgentOptions(**opts)
 
+    def turn_model_effort(self, agent: "Agent") -> tuple[str | None, str | None]:
+        """Model and effort for this conversation's turn (conversation -> global settings -> Claude Code's default).
+        Side and brain calls don't come through here: they keep brain_model."""
+        from .backends import turn_choice
+
+        model, effort = turn_choice(agent, self.agent_kind)
+        return model or self._model_arg, effort
+
     # -- the teaching loop --------------------------------------------------
     def run_turn(self, agent: "Agent", content: list[dict]) -> Iterator[dict]:
         import claude_agent_sdk as sdk
@@ -88,7 +97,9 @@ class SubscriptionBackend:
         from .turns import claude_handover
 
         resume, content = claude_handover(sess, content)
+        model, effort = self.turn_model_effort(agent)
         rec = TurnRecorder(agent, events)
+        rec.model_hint = model or self.model
         tools = [
             sdk.SdkMcpTool(name=t.name, description=t.description, input_schema=t.schema, handler=rec.make_handler(t))
             for t in agent.tools.values()
@@ -101,7 +112,8 @@ class SubscriptionBackend:
             system_prompt=system,
             mcp_servers={SERVER: server},
             allowed_tools=[mcp_name(t.name) for t in agent.tools.values()] + native,
-            model=self._model_arg,
+            model=model,
+            **({"effort": effort} if effort else {}),  # only when chosen: older SDKs have no effort option
             max_turns=agent.cfg.max_steps,
             resume=resume,
             include_partial_messages=True,
