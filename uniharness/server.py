@@ -197,7 +197,10 @@ def create_app(cfg: Config, make_llm, make_brain=None, managed: bool = False) ->
             mime = f.content_type or mimetypes.guess_type(name)[0] or ""
             b64 = base64.b64encode(data).decode()
             if mime in IMAGE_TYPES:
-                attachments.append({"type": "image", "source": {"type": "base64", "media_type": mime, "data": b64}})
+                from .images import for_model
+
+                small, small_mime = for_model(data, mime)  # the model gets a right-sized copy; the original stays on disk
+                attachments.append({"type": "image", "source": {"type": "base64", "media_type": small_mime, "data": small}})
             elif mime == "application/pdf" or name.lower().endswith(".pdf"):
                 attachments.append({"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": b64}, "title": name})
             else:

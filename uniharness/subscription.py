@@ -80,6 +80,9 @@ class SubscriptionBackend:
             tools=[],  # no built-in Claude Code tools (shell, edits, web): only UniHarness tools
             setting_sources=[],  # don't pull in your global CLAUDE.md / settings
             permission_mode="default",
+            # Claude Code echoes whole messages back (PDFs, photos, plots in tool results); the SDK's 1 MB default
+            # makes a single big attachment fail the turn with "JSON message exceeded maximum buffer size".
+            max_buffer_size=64 * 1024 * 1024,
         )
         if self.cli_path:
             opts["cli_path"] = self.cli_path

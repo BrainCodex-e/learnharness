@@ -7,7 +7,6 @@ its own Bode plot before telling you what it shows.
 
 from __future__ import annotations
 
-import base64
 import subprocess
 import sys
 import textwrap
@@ -107,13 +106,11 @@ def run_python(args: dict, ctx: ToolContext) -> ToolResult:
         text += f"\n[{len(new_imgs)} figure(s) saved]"
 
     blocks: list = [{"type": "text", "text": text}]
+    from ..images import for_model
+
     for p in new_imgs[:MAX_IMAGES_TO_MODEL]:
-        blocks.append(
-            {
-                "type": "image",
-                "source": {"type": "base64", "media_type": "image/png", "data": base64.b64encode(p.read_bytes()).decode()},
-            }
-        )
+        data, mime = for_model(p.read_bytes(), "image/png")
+        blocks.append({"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}})
     urls = [f"/files/{ctx.session.id}/{p.name}" for p in new_imgs]
     summary = "error" if rc != 0 else ("ok" + (f", {len(new_imgs)} plot(s)" if new_imgs else ""))
     return ToolResult(blocks if new_imgs else text, is_error=rc != 0, summary=summary, images=urls)

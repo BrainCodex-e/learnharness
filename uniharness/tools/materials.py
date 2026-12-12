@@ -11,7 +11,6 @@ Search is plain BM25 over page-sized chunks: no embeddings, no vector DB, nothin
 
 from __future__ import annotations
 
-import base64
 import math
 import re
 from collections import Counter
@@ -250,8 +249,10 @@ class Materials:
             raise FileNotFoundError(rel)
         suf = p.suffix.lower()
         if suf in IMAGE_EXT:
-            data = base64.b64encode(p.read_bytes()).decode()
-            return f"Image {rel}:", [{"type": "image", "source": {"type": "base64", "media_type": IMAGE_EXT[suf], "data": data}}]
+            from ..images import for_model
+
+            data, mime = for_model(p.read_bytes(), IMAGE_EXT[suf])
+            return f"Image {rel}:", [{"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}}]
         all_pages = extract_pages(p)
         sel = parse_pages(pages, len(all_pages))
         parts = [f"--- {rel} p.{i} ---\n{all_pages[i - 1]}" for i in sel]
