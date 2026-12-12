@@ -198,6 +198,10 @@ Click 🤖 at the top to pick which agent answers **in this conversation**: Clau
 
 Claude Code keeps its own copy of a conversation. If another agent answered in between, UniHarness starts it a fresh session with the full history instead of resuming its outdated copy.
 
+### Tools load when needed
+
+Every message carries a small core of tools (question cards, Python, memory, materials, modes). The rest come in groups (plan map, practice panels, circuits, optics, slides, homework/exams, web), each with its own instructions. A group loads when the mode needs it, when your message is clearly about it ("RC circuit", "עדשה"), or when the tutor asks for it (`more_tools`). Once loaded, a group stays for the rest of the session. In a fresh session this roughly halves the fixed per-message overhead (tool descriptions plus system prompt, measured in characters).
+
 ## Presentations (`/present`)
 
 The tutor builds talks you'll actually give, like a final-project defence or a seminar, using Claude's presentation method. It agrees an outline with you first (one message per slide, titles that state the point, about 1.5–2 min per slide). Then it builds the slides with a theme picked for your topic, a visual on every slide (numbers, equations, steps, comparisons, real charts, your plots) and speaker notes. It checks that every slide fits and that the timing matches your talk length.

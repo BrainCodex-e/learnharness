@@ -145,5 +145,8 @@ def test_native_search_switches(tmp_path):
 def test_research_skill_and_doctrine(cfg):
     a = Agent(cfg, FakeLLM([]))
     assert "research" in a.skills()
+    # the web doctrine and tools travel with the "web" tool group: loaded by the research mode (or more_tools)
+    assert "Researching on the web" not in a.system_prompt()[0]["text"]
+    a.session.skill = "research"
     assert "Researching on the web" in a.system_prompt()[0]["text"]
     assert {"web_search", "web_fetch", "brain_import_url"} <= set(a.tools)

@@ -36,6 +36,7 @@ class ToolContext:
     llm: Any = None
     brain: Any = None
     card: list = field(default_factory=list)  # markdown cards a tool wants shown in the chat
+    load_groups: Callable[[list[str]], list[str]] | None = None  # load tool groups (Agent.load_groups); returns the new ones
 
 
 @dataclass

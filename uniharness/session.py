@@ -28,6 +28,7 @@ class Session:
     side: list = field(default_factory=list)  # side questions asked outside the lesson: [{q, a, t}]
     sdk_session_id: str | None = None  # Claude Code session this conversation continues (subscription backend)
     sdk_synced: int = 0  # how many of our messages that Claude Code session has seen (anything newer came from another agent)
+    tool_groups: list = field(default_factory=list)  # tool groups loaded in this session (see tools/groups.py)
     agent: str | None = None  # the agent chosen for this conversation (None: the default from settings)
     agent_log: list = field(default_factory=list)  # [{"at": message index, "agent": label}] where the agent changed
     messages: list = field(default_factory=list)  # Anthropic-format messages

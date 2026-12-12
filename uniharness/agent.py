@@ -92,11 +92,59 @@ class Agent:
         self.brain = Brain.shared(cfg.brain_path)
         self.materials = Materials(cfg.courses_dir)
         self.memory = memory_for(cfg, self.brain, self.learner, self.materials)
-        self.tools: dict[str, Tool] = {t.name: t for t in all_tools()}
+        self.all_tools: dict[str, Tool] = {t.name: t for t in all_tools()}
+        self._loaded_mid: list[str] = []  # groups loaded by a tool during the current turn (never saved)
 
     # ------------------------------------------------------------------ prompt
     def skills(self):
         return load_skills(self.cfg.builtin_skills_dir, self.cfg.user_skills_dir)
+
+    def active_groups(self) -> set[str]:
+        """Tool groups for this moment: what the mode needs, what the session loaded, plus the lesson map once a lesson runs."""
+        from .tools import groups as G
+
+        s = self.session
+        act = set(s.tool_groups) | G.for_skill(s.skill)
+        if s.plan or s.phase or s.assessment or (not s.skill and self._learner_turns() >= 3):
+            act.add("plan")  # the probe hands off to plan_init, so a probe (or its result) needs the map too
+        if s.exam or self.exam_active():
+            act.add("coursework")
+        return act & set(G.GROUPS)
+
+    @property
+    def tools(self) -> dict[str, Tool]:
+        """What the model is offered this turn: the core plus the active groups (every tool still runs if called)."""
+        from .tools import groups as G
+
+        act = self.active_groups()
+        allowed = {t for k in act for t in G.GROUPS[k]["tools"]}
+        return {n: t for n, t in self.all_tools.items() if n not in G.GROUPED or n in allowed}
+
+    def _learner_turns(self) -> int:
+        """Messages the learner wrote (tool results and tutor-only notes don't count)."""
+        n = 0
+        for m in self.session.messages:
+            if m["role"] != "user":
+                continue
+            blocks = m["content"] if isinstance(m["content"], list) else [{"type": "text", "text": str(m["content"])}]
+            n += any(b.get("type") == "text" and not str(b.get("text", "")).startswith("[tutor-only]") for b in blocks)
+        return n
+
+    def load_groups(self, names) -> list[str]:
+        """Load tool groups for the rest of the session. Unknown names and groups already offered are skipped;
+        returns the newly loaded ones in GROUPS order."""
+        from .tools import groups as G
+
+        wanted, act = set(names), self.active_groups()
+        new = [g for g in G.GROUPS if g in wanted and g not in act]
+        self.session.tool_groups.extend(new)
+        return new
+
+    def _load_mid_turn(self, names) -> list[str]:
+        """load_groups for tools (more_tools): also remember them, so backends with a fixed tool list can continue once."""
+        new = self.load_groups(names)
+        self._loaded_mid.extend(new)
+        return new
 
     def system_prompt(self) -> list[dict]:
         base = (self.cfg.prompts_dir / "base.md").read_text(encoding="utf-8")
@@ -106,9 +154,16 @@ class Agent:
         s = self.session
 
         # Stable part first (cached), dynamic part second.
-        stable = base + "\n\n" + profile + "\n\n# Modes (skills) you can load\n" + skills_index(skills)
+        from .tools import groups as G
+
+        act = self.active_groups()
+        gp = G.prompts(act)
+        stable = base + ("\n\n" + gp if gp else "") + "\n\n" + profile + "\n\n# Modes (skills) you can load\n" + skills_index(skills)
 
         dyn = [f"# Right now\nDate: {datetime.now().strftime('%A %Y-%m-%d %H:%M')}. Focus time this stretch: {s.focus_minutes()} min."]
+        more = G.menu(act)
+        if more:
+            dyn.append(more)
         courses = self.materials.courses()
         if courses:
             dyn.append("Courses: " + ", ".join(f"{c['name']} ({c['slug']}, {c['files']} files)" for c in courses))
@@ -485,6 +540,9 @@ class Agent:
         content: list[dict] = [*attachments]
         if text:
             content.append({"type": "text", "text": text})
+            from .tools import groups as G
+
+            self.load_groups(G.triggered(text))
         s.messages.append({"role": "user", "content": content})
         if s.title == "New session" and text:
             s.title = text[:60] + ("…" if len(text) > 60 else "")
@@ -493,13 +551,24 @@ class Agent:
     def _respond(self) -> Iterator[Event]:
         s = self.session
         content = s.messages[-1]["content"]
+        self._loaded_mid = []
         if hasattr(self.llm, "run_turn"):
             # Subscription backend: Claude Code runs the tool loop; we just relay its events.
-            yield from self.llm.run_turn(self, content)
+            failed = False
+            for ev in self.llm.run_turn(self, content):
+                failed = failed or ev.get("type") == "error"
+                yield ev
+            if self._loaded_mid and not failed:  # those agents fix their tool list per turn: continue once (never more) with the new tools
+                names = ", ".join(self._loaded_mid)
+                self._loaded_mid = []
+                note = f"[tutor-only] The {names} tools are loaded now. Continue where you left off; don't mention this note."
+                s.messages.append({"role": "user", "content": [{"type": "text", "text": note}]})
+                yield from self.llm.run_turn(self, s.messages[-1]["content"])
+                self._loaded_mid = []
             return
 
-        tool_specs = [t.spec() for t in self.tools.values()]
         for step in range(self.cfg.max_steps):
+            tool_specs = [t.spec() for t in self.tools.values()]  # tools loaded mid-turn (more_tools) appear on the next step
             result: TurnResult | None = None
             for kind, payload in self.llm.stream(self.system_prompt(), self._trimmed_messages(), tool_specs, self.cfg.max_tokens):
                 if kind == "text":
@@ -518,7 +587,7 @@ class Agent:
 
             results = []
             for u in uses:
-                tool = self.tools.get(u["name"])
+                tool = self.all_tools.get(u["name"])
                 yield {
                     "type": "tool_start",
                     "id": u["id"],
@@ -562,7 +631,8 @@ class Agent:
         blocked = self._phase_block(tool.name, use.get("input") or {})
         if blocked:
             return ToolResult(blocked, is_error=True, summary="not yet")
-        ctx = ToolContext(self.cfg, self.session, self.learner, self.materials, self.skills(), llm=self.brain_llm, brain=self.brain)
+        ctx = ToolContext(self.cfg, self.session, self.learner, self.materials, self.skills(), llm=self.brain_llm, brain=self.brain,
+                          load_groups=self._load_mid_turn)
         try:
             return tool.fn(use.get("input") or {}, ctx)
         except KeyError as e:
@@ -687,6 +757,8 @@ class Agent:
                     continue
                 text = "\n".join(b["text"] for b in blocks if b.get("type") == "text" and not b["text"].startswith("[tutor-only]"))
                 n_att = sum(b.get("type") in ("image", "document") for b in blocks)
+                if not text.strip() and not n_att:
+                    continue  # a note only the tutor sees
                 out.append({"role": "user", "text": text, "attachments": n_att})
             else:
                 item = {"role": "assistant", "parts": []}
@@ -694,7 +766,7 @@ class Agent:
                     if b["type"] == "text":
                         item["parts"].append({"kind": "text", "text": b["text"]})
                     elif b["type"] == "tool_use":
-                        tool = self.tools.get(b["name"])
+                        tool = self.all_tools.get(b["name"])
                         r = results.get(b["id"], {})
                         meta = self.session.tool_meta.get(b["id"], {})
                         item["parts"].append(

@@ -6,6 +6,7 @@ import time
 from datetime import datetime
 
 from . import Tool, ToolContext, ToolResult, obj
+from .groups import GROUPS
 
 def t_set_course(args, ctx: ToolContext) -> ToolResult:
     slug = ctx.materials.resolve(args["course"])
@@ -126,7 +127,36 @@ def t_reset_focus(args, ctx: ToolContext) -> ToolResult:
     return ToolResult("Focus timer reset.", summary="timer reset", state_changed=True)
 
 
+def t_more_tools(args, ctx: ToolContext) -> ToolResult:
+    asked = args.get("groups") or []
+    asked = [asked] if isinstance(asked, str) else [str(g) for g in asked]
+    unknown = [g for g in asked if g not in GROUPS]
+    want = [g for g in GROUPS if g in asked]
+    if not want:
+        return ToolResult(f"Unknown tool group(s): {', '.join(unknown) or 'none given'}. Pick from: {', '.join(GROUPS)}.",
+                          is_error=True, summary="unknown group")
+    if ctx.load_groups is not None:  # the agent decides what's new (already offered groups aren't loaded twice)
+        new = ctx.load_groups(want)
+    else:
+        new = [g for g in want if g not in ctx.session.tool_groups]
+        ctx.session.tool_groups.extend(new)
+    lines = [f"Loaded {g}: {', '.join(GROUPS[g]['tools'])}." for g in new]
+    lines += [f"Already available: {', '.join(g for g in want if g not in new)}."] if len(new) < len(want) else []
+    lines += [f"Unknown (ignored): {', '.join(unknown)}."] if unknown else []
+    if new:
+        lines.append("They stay loaded for this session; use them from your next step.")
+    return ToolResult(" ".join(lines), summary=", ".join(new) or "already loaded")
+
+
 TOOLS = [
+    Tool(
+        "more_tools",
+        "Load a tool group that isn't in your tool list yet (listed under 'More tools' in your context): "
+        f"{', '.join(GROUPS)}. Load before you need it; it stays loaded for the session.",
+        obj({"groups": {"type": "array", "items": {"type": "string", "enum": list(GROUPS)}}}, ["groups"]),
+        t_more_tools,
+        label="Loading tools",
+    ),
     Tool("set_course", "Switch the active course.", obj({"course": {"type": "string"}}, ["course"]), t_set_course, label="Switching course"),
     Tool(
         "park_tangent",
