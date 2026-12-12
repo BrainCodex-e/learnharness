@@ -37,6 +37,12 @@ def mcp_name(name: str) -> str:
     return f"mcp__{SERVER}__{name}"
 
 
+def thinking_option(show: bool) -> dict | None:
+    """ClaudeAgentOptions.thinking for the show_thinking setting. Newer models omit the reasoning text unless the
+    summary is asked for, so ask when shown; when hidden, leave Claude Code's own default alone."""
+    return {"type": "adaptive", "display": "summarized"} if show else None
+
+
 def _run_async(coro_factory, events: "queue.Queue", already_reported=lambda: False) -> None:
     """Run an async SDK job on a private event loop in a worker thread, reporting crashes as events."""
 
@@ -107,6 +113,9 @@ class SubscriptionBackend:
         server = sdk.create_sdk_mcp_server(SERVER, tools=tools)
         system = "\n\n".join(b["text"] for b in agent.system_prompt())
         native = ["WebSearch", "WebFetch"] if self.native_web else []
+        which = model or self.model or ""
+        no_thinking = self.__dict__.setdefault("_no_thinking", set())  # models that rejected the thinking option
+        thinking = thinking_option(rec.thinking.on and which not in no_thinking)
         options = self._base_options(
             tools=native,  # only read-only web tools from Claude Code itself; no shell, no file edits
             system_prompt=system,
@@ -114,6 +123,7 @@ class SubscriptionBackend:
             allowed_tools=[mcp_name(t.name) for t in agent.tools.values()] + native,
             model=model,
             **({"effort": effort} if effort else {}),  # only when chosen: older SDKs have no effort option
+            **({"thinking": thinking} if thinking else {}),
             max_turns=agent.cfg.max_steps,
             resume=resume,
             include_partial_messages=True,
@@ -124,14 +134,22 @@ class SubscriptionBackend:
             yield {"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": None}
 
         async def main():
-            async for msg in sdk.query(prompt=prompt(), options=options):
-                rec.handle(msg)
+            try:
+                async for msg in sdk.query(prompt=prompt(), options=options):
+                    rec.handle(msg)
+            finally:
+                rec.finish_thinking()  # close and keep reasoning even if the stream ended without a result
 
         _run_async(main, events, lambda: rec.errored)
         while True:
             ev = events.get()
             if ev is _DONE:
                 break
+            if thinking and ev.get("type") == "error" and "thinking" in str(ev.get("message", "")).lower():
+                no_thinking.add(which)  # don't fail every message on a model that can't show its reasoning
+                yield ev
+                yield {"type": "text", "text": "\n\n*(This model doesn't support showing its thinking, so I've turned that off for it. Send your message again.)*"}
+                continue
             yield ev
         rec._flush_results()
         if sess.sdk_session_id and not rec.errored:

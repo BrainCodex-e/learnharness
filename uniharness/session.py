@@ -36,6 +36,10 @@ class Session:
     context: dict = field(default_factory=dict)  # how full the context window was after the last reply (set_context)
     messages: list = field(default_factory=list)  # Anthropic-format messages
     tool_meta: dict = field(default_factory=dict)  # tool_use_id -> {summary, images} for the UI
+    # The model's reasoning, for display only: str(assistant message index) -> {"text", "secs"}. Kept out of
+    # `messages` so it's never fed to another agent as conversation (the API path also keeps its signed thinking
+    # blocks in `messages`, for the API alone).
+    thinking: dict = field(default_factory=dict)
     started_at: float = field(default_factory=time.time)
     last_active: float = field(default_factory=time.time)
     focus_started_at: float = field(default_factory=time.time)  # for break reminders

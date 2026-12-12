@@ -149,6 +149,18 @@ main{display:flex;flex-direction:column;height:100vh;min-width:0}
 .typing i{width:6px;height:6px;border-radius:50%;background:var(--faint);animation:bl 1.2s infinite}
 .typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
 @keyframes bl{0%,80%,100%{opacity:.25}40%{opacity:1}}
+.think{margin:4px 0 10px;font-size:12.5px;color:var(--muted)}
+.think summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:5px;user-select:none}
+.think summary::-webkit-details-marker{display:none}
+.think summary::before{content:"▸";font-size:10px;color:var(--faint);width:9px}
+.think[open] summary::before{content:"▾"}
+.think summary:hover{color:var(--ink)}
+.think .thd{display:flex;align-items:center;gap:7px}
+.think .pdot{width:6px;height:6px;border-radius:50%;background:var(--faint);animation:bl 1.2s infinite}
+.think .tbody{font-size:13px;color:var(--muted);line-height:1.5;border-left:2px solid var(--line);padding-left:10px;margin-top:6px;max-height:22em;overflow:auto}
+.think.live .tbody{max-height:7.5em;white-space:pre-wrap}
+.think .tbody.md p{margin:.35em 0}
+.think .tbody:empty{display:none}
 .errbox{background:#fee2e2;color:#991b1b;padding:8px 12px;border-radius:10px;font-size:14px}
 
 /* ---------- composer ---------- */
@@ -706,6 +718,7 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-
   <div class="agentlist" id="agentList"></div>
   <div class="frow"><label for="agModel">Model</label><input id="agModel" placeholder="leave empty for the agent's default"></div>
   <div class="frow"><label for="agEffort">Default effort</label><select id="agEffort"><option value="">Default</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="xhigh">XHigh</option><option value="max">Max</option></select></div>
+  <div class="frow"><span></span><label style="display:flex;gap:8px;align-items:baseline;cursor:pointer"><input type="checkbox" id="agThink" style="width:auto;padding:0;margin:0;flex:none"><span>Show the model's thinking <span class="muted" style="font-size:12.5px">· a summary of its reasoning, where the agent provides one (not Gemini CLI)</span></span></label></div>
   <div class="agentsub" id="agOpenai" hidden>
     <h5>Endpoint</h5>
     <div class="frow"><label>Preset</label><select id="agPreset"></select></div>
@@ -857,6 +870,20 @@ function toolChip(p){
   }
   return w;
 }
+function thinkChip(text, secs){ // finished reasoning: collapsed "💭 Thought for 8s", full text on click
+  const d = document.createElement("details"); d.className = "think";
+  const s = document.createElement("summary"); s.textContent = secs >= 1 ? `💭 Thought for ${Math.round(secs)}s` : "💭 Thought";
+  const body = document.createElement("div"); body.className = "tbody md";
+  d.append(s, body);
+  let done = false;  // rendered on first open: a long transcript may hold many of these
+  d.addEventListener("toggle", () => { if (d.open && !done){ done = true; body.innerHTML = renderMd(text || ""); dirFix(body); } });
+  return d;
+}
+function thinkLive(){ // reasoning while it streams: "💭 Thinking…" + the text so far, kept scrolled to the bottom
+  const d = document.createElement("div"); d.className = "think live";
+  d.innerHTML = `<div class="thd">💭 Thinking… <span class="pdot"></span></div><div class="tbody" dir="auto"></div>`;
+  return d;
+}
 function renderTranscript(tr){
   const th = $("#thread"); th.innerHTML = "";
   if (!tr.length){ th.appendChild(emptyState()); return; }
@@ -866,7 +893,8 @@ function renderTranscript(tr){
     else {
       const b = aiBubble();
       for (const p of m.parts){
-        if (p.kind === "text"){ const t = document.createElement("div"); t.className = "md"; t.innerHTML = renderMd(p.text); dirFix(t); b.appendChild(t); }
+        if (p.kind === "thinking"){ if (p.text) b.appendChild(thinkChip(p.text, p.secs)); }
+        else if (p.kind === "text"){ const t = document.createElement("div"); t.className = "md"; t.innerHTML = renderMd(p.text); dirFix(t); b.appendChild(t); }
         else placeTool(b, null, p);
       }
     }
@@ -1073,6 +1101,8 @@ async function send(textOverride, opts = {}){
   let cur = null, buf = "", raf = 0; const chips = {};
   const flush = () => { raf = 0; if (cur){ cur.innerHTML = renderMd(buf); dirFix(cur); } scrollDown(); };
   const textEl = () => { if (!cur){ cur = document.createElement("div"); cur.className = "md"; buf = ""; bubble.insertBefore(cur, typing); } return cur; };
+  let think = null;  // the open live reasoning block of the current step: { el, body, text }
+  const endThink = secs => { if (!think) return; const c = thinkChip(think.text, secs); think.el.replaceWith(c); think = null; };
   try{
     const r = await fetch(`/api/sessions/${state.sid}/chat`, { method:"POST", body:fd });
     if (!r.ok){ const e = await r.json().catch(() => ({})); throw new Error(e.detail || r.statusText); }
@@ -1084,9 +1114,19 @@ async function send(textOverride, opts = {}){
         const line = pending.slice(0, i); pending = pending.slice(i + 2);
         if (!line.startsWith("data: ")) continue;
         const ev = JSON.parse(line.slice(6));
-        if (ev.type === "text"){ textEl(); buf += ev.text; if (!raf) raf = requestAnimationFrame(flush); }
+        if (ev.type === "thinking"){
+          if (!think){  // a new step: text after this goes in a fresh block below the reasoning
+            if (raf){ cancelAnimationFrame(raf); flush(); } cur = null;
+            const el = thinkLive(); bubble.insertBefore(el, typing); think = { el, body: el.querySelector(".tbody"), text: "" };
+          }
+          think.text += ev.text;
+          if (!think.t) think.t = setTimeout(() => { if (!think) return; think.t = 0;  // render math/markdown a few times a second, not per token
+            think.body.classList.add("md"); think.body.style.whiteSpace = "normal"; think.body.innerHTML = renderMd(think.text); dirFix(think.body);
+            think.body.scrollTop = think.body.scrollHeight; scrollDown(); }, 250);
+        } else if (ev.type === "thinking_done"){ endThink(ev.secs); scrollDown(); }
+        else if (ev.type === "text"){ endThink(); textEl(); buf += ev.text; if (!raf) raf = requestAnimationFrame(flush); }
         else if (ev.type === "tool_start"){
-          if (raf){ cancelAnimationFrame(raf); flush(); } cur = null;
+          endThink(); if (raf){ cancelAnimationFrame(raf); flush(); } cur = null;
           const c = placeTool(bubble, typing, { ...ev, pending:true }); chips[ev.id] = { el:c, ev }; scrollDown();
         } else if (ev.type === "tool_end"){
           const c = chips[ev.id];
@@ -1102,7 +1142,7 @@ async function send(textOverride, opts = {}){
   } catch(e){
     const er = document.createElement("div"); er.className = "errbox"; er.textContent = "⚠ " + e.message; bubble.insertBefore(er, typing);
   } finally {
-    if (raf){ cancelAnimationFrame(raf); } flush(); typing.remove(); scrollDown();
+    if (raf){ cancelAnimationFrame(raf); } flush(); endThink(); typing.remove(); scrollDown();
     if (!bubble.children.length) bubble.remove();
     state.busy = false; $("#sendBtn").disabled = false; $("#input").focus();
   }
@@ -2794,6 +2834,7 @@ async function openAgents(){
   $("#agentList").querySelectorAll("input").forEach(r => r.onchange = () => { AG.sel = r.value; agentFields(); });
   $("#agModel").value = s.model || "";
   $("#agEffort").value = s.effort || "";
+  $("#agThink").checked = s.show_thinking !== false;
   const o = s.openai_compatible, P = AG.info.endpoint_presets;
   $("#agPreset").innerHTML = Object.entries(P).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join("") + `<option value="other">Other…</option>`;
   $("#agPreset").value = o.preset in P ? o.preset : "other";
@@ -2901,7 +2942,7 @@ async function agentMenu(){  // which agent answers in THIS conversation
 }
 $("#agentCancel").onclick = () => $("#agentDlg").close();
 $("#agentSave").onclick = async () => {
-  const body = { agent: AG.sel, model: $("#agModel").value.trim(), effort: $("#agEffort").value, brain_agent: $("#agBrain").value,
+  const body = { agent: AG.sel, model: $("#agModel").value.trim(), effort: $("#agEffort").value, show_thinking: $("#agThink").checked, brain_agent: $("#agBrain").value,
     openai_compatible: { preset: $("#agPreset").value, base_url: $("#agBase").value.trim(), api_key_env: $("#agKeyEnv").value.trim(), model: $("#agOModel").value.trim() },
     custom: { command: $("#agCmd").value.trim(), label: "Custom agent" },
     web: { enabled: $("#agWeb").value === "on", provider: $("#agWebProv").value, native: $("#agWebNative").value === "on" } };
@@ -2910,7 +2951,7 @@ $("#agentSave").onclick = async () => {
   const d = await r.json();
   if (!r.ok || !d.ok){ $("#agentMsg").textContent = "⚠ " + (d.error || d.detail || "Could not switch"); return; }
   $("#agentDlg").close();
-  try { const p = await (await fetch(`/api/sessions/${state.sid}`)).json(); applyState(p.state); } catch(e) {}  // relabel with this chat's model/effort
+  try { const p = await (await fetch(`/api/sessions/${state.sid}`)).json(); applyState(p.state); if (p.transcript) renderTranscript(p.transcript); } catch(e) {}  // relabel, and show/hide thinking at once
 };
 
 /* ---------------- boot ---------------- */

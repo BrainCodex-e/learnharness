@@ -891,6 +891,8 @@ def create_app(cfg: Config, make_llm, make_brain=None, managed: bool = False) ->
         s["effort"] = s.get("effort") or ""
         if s["effort"] not in ("", *B.EFFORTS):
             return JSONResponse({"ok": False, "error": f"Unknown effort level {s['effort']!r}: use one of {', '.join(B.EFFORTS)}, or empty for the agent's default."}, status_code=400)
+        if not isinstance(s.get("show_thinking"), bool):
+            return JSONResponse({"ok": False, "error": "show_thinking must be true or false."}, status_code=400)
         try:
             new_llm = B.make_backend(cfg, s)
             new_brain = B.make_brain_backend(cfg, s) or new_llm

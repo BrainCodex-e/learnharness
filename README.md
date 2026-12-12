@@ -208,6 +208,10 @@ Every message carries a small core of tools (question cards, Python, memory, mat
 - If a model refuses an effort level, the reply uses the model's default, you're told once, and that level isn't sent again for that model.
 - The **context meter** next to Send shows how full the context was on the last reply: an exact count of the window for Claude Code and the API; an estimate of what was sent for Codex and Gemini. From 80% a **Fresh chat** button appears; the old chat is wrapped up into memory first.
 
+## Seeing the model think
+
+While the tutor reasons, a muted **💭 Thinking…** panel streams above the answer. Once it answers, the panel folds into **💭 Thought for 8s ▸**, which you can open later, also after a reload. This is the summary of its reasoning that each agent provides: Claude Code, Codex, the Anthropic API, and local reasoning models through an OpenAI-style endpoint. Gemini CLI doesn't pass its thoughts on. Turn it off with *Show the model's thinking* in *Default agent & settings…*. If a model can't show its thinking, it's turned off for that model after one message.
+
 ## Presentations (`/present`)
 
 The tutor builds talks you'll actually give, like a final-project defence or a seminar, using Claude's presentation method. It agrees an outline with you first (one message per slide, titles that state the point, about 1.5–2 min per slide). Then it builds the slides with a theme picked for your topic, a visual on every slide (numbers, equations, steps, comparisons, real charts, your plots) and speaker notes. It checks that every slide fits and that the timing matches your talk length.

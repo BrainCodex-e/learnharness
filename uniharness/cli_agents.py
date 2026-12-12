@@ -112,9 +112,32 @@ def save_images(content: list[dict], workdir: Path) -> list[str]:
 
 # ---------------------------------------------------------------------------- output parsers
 
+def _codex_reasoning(t: str, item: dict, rec: TurnRecorder, state: dict) -> None:
+    """Codex reasoning summaries. Codex 0.175 sends each summary only as `item.completed` {type: reasoning, text};
+    `item.started` / `item.updated` (cumulative text) are handled too in case a version streams them."""
+    iid = item.get("id") or ""
+    text = item.get("text") if isinstance(item.get("text"), str) else ""
+    if not text and isinstance(item.get("summary"), list):
+        text = "\n\n".join(x.get("text", "") for x in item["summary"] if isinstance(x, dict) and x.get("text"))
+    seen: dict = state.setdefault("reasoning_seen", {})
+    if iid not in seen:  # a new reasoning item: separate it from the previous one in the same stretch
+        rec.thinking_gap()
+        seen[iid] = ""
+    rec.thinking.begin()
+    prev = seen[iid]
+    delta = text[len(prev):] if text.startswith(prev) else text
+    if delta:
+        rec.add_thinking(delta)
+        seen[iid] = text
+    if t == "item.completed" and text:
+        rec.thinking_block(text)
+
+
 def parse_codex(line: dict, rec: TurnRecorder, state: dict) -> None:
     t = line.get("type")
-    if t == "item.completed":
+    if t in ("item.started", "item.updated", "item.completed") and (line.get("item") or {}).get("type") == "reasoning":
+        _codex_reasoning(t, line.get("item") or {}, rec, state)
+    elif t == "item.completed":
         item = line.get("item") or {}
         if item.get("type") == "agent_message" and item.get("text"):
             if state.get("spoke"):
@@ -183,9 +206,11 @@ class CLIAgentBackend:
 
     # -- command construction ---------------------------------------------------------
     def build_command(self, url: str, tool_names: list[str], workdir: Path, system_file: Path, prompt_file: Path, images: list[str],
-                      model: str | None = None, effort: str | None = None) -> tuple[list[str], dict, bool]:
+                      model: str | None = None, effort: str | None = None, thinking: bool = False) -> tuple[list[str], dict, bool]:
         """Return (argv, extra_env, prompt_via_stdin). model/effort: this conversation's choice for this turn
-        (falls back to the backend's configured model; Gemini CLI and custom agents have no effort option)."""
+        (falls back to the backend's configured model; Gemini CLI and custom agents have no effort option).
+        thinking: ask for reasoning summaries (Codex only; its models default to none. Gemini CLI's stream-json
+        output carries no thoughts, so there is nothing to ask for)."""
         env: dict[str, str] = {}
         model = model or self._model_arg
         if self.kind == "codex":
@@ -198,6 +223,8 @@ class CLIAgentBackend:
                 argv += ["-m", model]
             if effort:  # Codex's levels top out at xhigh
                 argv += ["-c", f'model_reasoning_effort="{"xhigh" if effort == "max" else effort}"']
+            if thinking:  # reasoning summaries arrive as item.completed {type: "reasoning", text}
+                argv += ["-c", 'model_reasoning_summary="auto"']
             for img in images:
                 argv += ["-i", img]
             return argv, env, True
@@ -260,8 +287,9 @@ class CLIAgentBackend:
         host = ToolHost.get()
         token = host.bind(TurnBinding(agent.tools, rec.make_handler))
         try:
+            build_kw = {"thinking": True} if rec.thinking.on and self.kind == "codex" else {}  # only Codex can ask for it
             argv, extra_env, via_stdin = self.build_command(host.url(token), list(agent.tools), workdir, system_file, prompt_file, images,
-                                                            model=model, effort=effort)
+                                                            model=model, effort=effort, **build_kw)
         except Exception as e:
             host.unbind(token)
             yield {"type": "error", "message": str(e)}
@@ -309,6 +337,7 @@ class CLIAgentBackend:
                 elif parser is parse_plain:
                     rec.add_text(raw + "\n")
             proc.wait()
+            rec.finish_thinking()
             rec.session.set_context(sent_tokens, state.get("context_window"), model or self._model_arg or self.model, True)
             if state.get("error") or (proc.returncode != 0 and not rec.session.messages[-1]["role"] == "assistant"):
                 detail = state.get("error") or state.get("last_warning") or "\n".join(stderr_tail[-8:]) or f"exit code {proc.returncode}"

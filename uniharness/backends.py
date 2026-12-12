@@ -52,6 +52,8 @@ DEFAULT_SETTINGS = {
     "custom": {"command": "", "label": "Custom agent"},
     # Web research: harness tools for every agent + each agent's own web search where it has one.
     "web": {"enabled": True, "provider": "auto", "native": True},
+    # Show the model's reasoning (summaries are requested from agents that can give them) live and after a reload.
+    "show_thinking": True,
 }
 
 LEGACY = {"subscription": "claude-code", "api": "anthropic-api"}
@@ -84,6 +86,8 @@ def load_settings(cfg) -> dict:
         merged["agent"] = "claude-code"
     if merged.get("effort") not in EFFORTS:
         merged["effort"] = ""
+    if not isinstance(merged.get("show_thinking"), bool):
+        merged["show_thinking"] = DEFAULT_SETTINGS["show_thinking"]
     return merged
 
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import queue
+import time
 from typing import TYPE_CHECKING, Any
 
 from .llm import Usage
@@ -18,6 +19,74 @@ if TYPE_CHECKING:
     from .agent import Agent
 
 SERVER = "uh"  # MCP server name -> tools appear to agents as e.g. mcp__uh__<name>
+
+
+# ---------------------------------------------------------------------------- reasoning ("thinking")
+
+def show_thinking(agent) -> bool:
+    """The global show_thinking setting for this agent's turn. Side and background calls never show it."""
+    if getattr(agent, "side_call", False):
+        return False
+    cfg = getattr(agent, "cfg", None)
+    if cfg is None:
+        return False
+    from .backends import load_settings
+
+    return bool(load_settings(cfg).get("show_thinking", True))
+
+
+class Thinking:
+    """The model's reasoning for one step as it streams, as UI events:
+    {"type": "thinking", "text": delta} while it reasons, then {"type": "thinking_done", "secs": float} when the
+    step's first text or tool call arrives (or the turn ends). Off (on=False): no events at all."""
+
+    def __init__(self, on: bool = True):
+        self.on = on
+        self.text = ""  # everything streamed since the last take()
+        self.secs = 0.0  # time spent reasoning since the last take()
+        self.open = False
+        self._started = 0.0
+        self._said = False  # this open stretch emitted text (a thinking_done without thinking would be noise)
+
+    def begin(self) -> None:
+        if self.on and not self.open:
+            self.open, self._started, self._said = True, time.monotonic(), False
+
+    def add(self, delta: str) -> list[dict]:
+        if not self.on or not delta:
+            return []
+        self.begin()
+        self.text += delta
+        self._said = True
+        return [{"type": "thinking", "text": delta}]
+
+    def close(self) -> list[dict]:
+        if not self.open:
+            return []
+        self.open = False
+        secs = time.monotonic() - self._started
+        self.secs += secs
+        return [{"type": "thinking_done", "secs": round(secs, 1)}] if self._said else []
+
+    def take(self) -> tuple[str, float]:
+        """(streamed text, seconds) gathered since the last take; resets both."""
+        out = (self.text, self.secs)
+        self.text, self.secs = "", 0.0
+        return out
+
+
+def record_thinking(session, idx: int, text: str, secs: float) -> None:
+    """Keep reasoning for display, beside (never inside) the messages agents see: session.thinking[str(idx)] for the
+    assistant message at idx. Several blocks for one message are joined."""
+    if not text or not text.strip():
+        return
+    key = str(idx)
+    cur = session.thinking.get(key)
+    if cur:
+        cur["text"] = cur["text"] + "\n\n" + text
+        cur["secs"] = round(float(cur.get("secs") or 0) + secs, 1)
+    else:
+        session.thinking[key] = {"text": text, "secs": round(secs, 1)}
 
 
 def plain_name(name: str) -> str:
@@ -56,9 +125,52 @@ class TurnRecorder:
         self.last_usage: dict | None = None  # usage of the latest top-level request (= the current context size)
         self.last_model: str | None = None
         self.model_hint: str | None = None  # the model we asked for, if the messages don't name one
+        self.thinking = Thinking(show_thinking(agent))
+        self.streamed_thinking = False  # thinking deltas arrived for the current block (don't show its final copy again)
+        self.pending_thinking: list[str] = []  # full reasoning blocks not yet tied to an assistant message
+        self.turn_start = len(self.session.messages)  # messages from here on belong to this turn
 
     def emit(self, ev: dict) -> None:
         self.events.put(ev)
+
+    # --- reasoning ---------------------------------------------------------
+    def add_thinking(self, delta: str) -> None:
+        """Live reasoning text (a delta, or a whole summary from agents that only give it at the end)."""
+        for e in self.thinking.add(delta):
+            self.emit(e)
+
+    def thinking_gap(self) -> None:
+        """A new reasoning block in the same stretch: separate it live the way the stored copy is joined."""
+        if self.thinking.open and self.thinking.text and not self.thinking.text.endswith("\n\n"):
+            self.add_thinking("\n\n")
+
+    def thinking_block(self, text: str) -> None:
+        """The complete text of one reasoning block, kept for reload on the assistant message it precedes."""
+        if self.thinking.on and text:
+            self.pending_thinking.append(text)
+
+    def close_thinking(self) -> None:
+        for e in self.thinking.close():
+            self.emit(e)
+
+    def _attach_thinking(self, idx: int) -> None:
+        streamed, secs = self.thinking.take()
+        text = "\n\n".join(self.pending_thinking) or streamed
+        self.pending_thinking = []
+        if self.thinking.on and text:
+            record_thinking(self.session, idx, text, secs)
+
+    def finish_thinking(self) -> None:
+        """End of the turn: close any open reasoning and keep what's left with this turn's last reply. Idempotent."""
+        self.close_thinking()
+        if not self.pending_thinking and not self.thinking.text:
+            return
+        msgs = self.session.messages
+        for i in range(len(msgs) - 1, self.turn_start - 1, -1):
+            if msgs[i]["role"] == "assistant":
+                self._attach_thinking(i)
+                return
+        self.pending_thinking, _ = [], self.thinking.take()  # nothing in this turn to hang it on
 
     def _flush_results(self) -> None:
         if self.pending_results:
@@ -73,9 +185,22 @@ class TurnRecorder:
             if msg.parent_tool_use_id:
                 return
             ev = msg.event or {}
-            if ev.get("type") == "content_block_delta" and ev.get("delta", {}).get("type") == "text_delta":
-                self.streamed_text = True
-                self.emit({"type": "text", "text": ev["delta"]["text"]})
+            et = ev.get("type")
+            if et == "content_block_start":
+                if (ev.get("content_block") or {}).get("type") in ("thinking", "redacted_thinking"):
+                    self.thinking_gap()
+                    self.thinking.begin()  # times the reasoning from its start, not from its first summary chunk
+                else:
+                    self.close_thinking()
+            elif et == "content_block_delta":
+                d = ev.get("delta") or {}
+                if d.get("type") == "thinking_delta":
+                    self.streamed_thinking = True
+                    self.add_thinking(d.get("thinking") or "")
+                elif d.get("type") == "text_delta":
+                    self.close_thinking()
+                    self.streamed_text = True
+                    self.emit({"type": "text", "text": d["text"]})
         elif isinstance(msg, sdk.AssistantMessage):
             if msg.parent_tool_use_id or msg.error:
                 return  # sub-agent chatter, or an API error the ResultMessage will report
@@ -83,6 +208,15 @@ class TurnRecorder:
                 self.last_usage, self.last_model = dict(msg.usage), msg.model or self.last_model
             blocks = []
             for b in msg.content:
+                if isinstance(b, sdk.ThinkingBlock):
+                    # Shown and kept for display only: never part of the history other agents are given.
+                    if not self.streamed_thinking:  # no partial events arrived: show the whole block
+                        self.thinking_gap()
+                        self.add_thinking(b.thinking)
+                    self.thinking_block(b.thinking)
+                    self.streamed_thinking = False
+                    continue
+                self.close_thinking()  # any other block ends this step's reasoning
                 if isinstance(b, sdk.TextBlock):
                     blocks.append({"type": "text", "text": b.text})
                     if not self.streamed_text:  # no partial events arrived: show the whole block
@@ -99,9 +233,12 @@ class TurnRecorder:
             else:
                 self._flush_results()
                 self.session.messages.append({"role": "assistant", "content": blocks})
+            if self.pending_thinking:
+                self._attach_thinking(len(self.session.messages) - 1)
             self.last_msg_id = msg.message_id
             self.streamed_text = False
         elif isinstance(msg, sdk.ResultMessage):
+            self.finish_thinking()
             self._flush_results()
             if msg.session_id:
                 self.session.sdk_session_id = msg.session_id
@@ -154,6 +291,7 @@ class TurnRecorder:
         """Text from agents that don't give us structured assistant messages (CLI streams)."""
         if not text:
             return
+        self.close_thinking()
         self.emit({"type": "text", "text": text})
         msgs = self.session.messages
         if self.pending_results:
@@ -166,6 +304,8 @@ class TurnRecorder:
                 last.append({"type": "text", "text": text})
         else:
             msgs.append({"role": "assistant", "content": [{"type": "text", "text": text}]})
+        if self.pending_thinking:
+            self._attach_thinking(len(msgs) - 1)
 
     def _record_unannounced(self, use: dict) -> None:
         """The agent called a tool we never saw announced (CLI agents): record the tool_use ourselves."""
@@ -177,9 +317,12 @@ class TurnRecorder:
             msgs[-1]["content"].append(use)
         else:
             msgs.append({"role": "assistant", "content": [use]})
+        if self.pending_thinking:
+            self._attach_thinking(len(msgs) - 1)
 
     def make_handler(self, tool):
         async def handler(args: dict) -> dict:
+            self.close_thinking()
             use = self._claim_use(tool.name, args or {})
             self.emit(
                 {
@@ -258,7 +401,8 @@ def claude_handover(session, content: list[dict]) -> tuple[str | None, list[dict
 
 
 def render_history(session, max_chars: int = 24000) -> str:
-    """Earlier conversation as plain text, for stateless agents that get the whole context each turn."""
+    """Earlier conversation as plain text, for stateless agents that get the whole context each turn.
+    Text and tool calls only: reasoning (thinking / redacted_thinking blocks, session.thinking) is never passed on."""
     lines = []
     msgs = session.messages[:-1]  # the newest user message is sent separately
     for m in msgs:

@@ -38,7 +38,7 @@ def to_openai_messages(system: list[dict], messages: list[dict]) -> list[dict]:
     out: list[dict] = [{"role": "system", "content": "\n\n".join(b["text"] for b in system)}]
     for m in messages:
         blocks = m["content"] if isinstance(m["content"], list) else [{"type": "text", "text": m["content"]}]
-        if m["role"] == "assistant":
+        if m["role"] == "assistant":  # text and tool calls only: Anthropic thinking blocks are dropped here
             text = "".join(b["text"] for b in blocks if b.get("type") == "text")
             calls = [
                 {"id": b["id"], "type": "function", "function": {"name": b["name"], "arguments": json.dumps(b.get("input") or {})}}
@@ -145,6 +145,11 @@ class OpenAICompatLLM:
                     usage = Usage(u.get("prompt_tokens", 0) or 0, u.get("completion_tokens", 0) or 0)
                 for ch in chunk.get("choices") or []:
                     d = ch.get("delta") or {}
+                    # Local reasoning models: llama.cpp / vLLM / LM Studio send reasoning_content, Ollama / OpenRouter
+                    # reasoning. Shown only; never stored in the history (to_openai_messages ignores it).
+                    r = d.get("reasoning_content") or d.get("reasoning")
+                    if isinstance(r, str) and r:
+                        yield ("thinking", r)
                     if d.get("content"):
                         text += d["content"]
                         yield ("text", d["content"])

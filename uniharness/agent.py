@@ -46,7 +46,9 @@ HELP = """**Commands**
 
 def well_formed(msgs: list[dict]) -> list[dict]:
     """Make a history safe for API agents after other agents wrote part of it: every tool_use gets a tool_result,
-    stray tool_results are dropped, roles alternate, and the history starts with the learner."""
+    stray tool_results are dropped, roles alternate, and the history starts with the learner.
+    thinking / redacted_thinking blocks are kept exactly as they are and where they are (the API needs them back
+    unchanged to continue a tool loop)."""
     uses = {b["id"] for m in msgs if m["role"] == "assistant" and isinstance(m["content"], list)
             for b in m["content"] if b.get("type") == "tool_use"}
     out: list[dict] = []
@@ -282,6 +284,13 @@ class Agent:
                     {"type": "text", "text": "[image/document shown earlier]"} if b.get("type") in ("image", "document") else b
                     for b in msgs[i]["content"]
                 ]
+        # Signed thinking is only needed in the current tool-use loop (after the learner's last own message); older
+        # turns' thinking is dropped, so a model switch never sends another model's signatures.
+        last_user = max((i for i, m in enumerate(msgs) if m["role"] == "user" and isinstance(m["content"], list)
+                         and any(b.get("type") != "tool_result" for b in m["content"])), default=-1)
+        for i, m in enumerate(msgs):
+            if i < last_user and m["role"] == "assistant" and isinstance(m["content"], list):
+                m["content"] = [b for b in m["content"] if b.get("type") not in ("thinking", "redacted_thinking")]
         return well_formed(msgs)
 
     # ----------------------------------------------------------- slash commands
@@ -358,6 +367,7 @@ class Agent:
     def send(self, text: str, attachments: list[dict] | None = None, answer: dict | None = None) -> Iterator[Event]:
         """Process one user message. Yields events:
         text {text} · tool_start {id,name,label,secret} · tool_end {id,ok,summary,images,secret}
+        thinking {text: delta} · thinking_done {secs} (only with the show_thinking setting on)
         state {...} · error {message} · done {}
         """
         closed = False
@@ -575,12 +585,21 @@ class Agent:
         if (which, effort) in no_effort:
             effort = None
         extra = {k: v for k, v in (("model", model), ("effort", effort)) if v}
+        from .turns import Thinking, record_thinking, show_thinking
+
+        show = show_thinking(self)
+        if show and _takes_kwarg(self.llm.stream, "thinking"):
+            extra["thinking"] = True  # ask for reasoning summaries (backends that can't, just stream what they have)
         for step in range(self.cfg.max_steps):
             tool_specs = [t.spec() for t in self.tools.values()]  # tools loaded mid-turn (more_tools) appear on the next step
             result: TurnResult | None = None
             system, msgs = self.system_prompt(), self._trimmed_messages()
+            th = Thinking(show)
             for kind, payload in self.llm.stream(system, msgs, tool_specs, self.cfg.max_tokens, **extra):
-                if kind == "text":
+                if kind == "thinking":
+                    yield from th.add(payload)
+                elif kind == "text":
+                    yield from th.close()
                     yield {"type": "text", "text": payload}
                 elif kind == "notice":  # the model refused the effort setting and answered without it: say so once
                     no_effort.add((which, extra.pop("effort", None)))
@@ -588,9 +607,17 @@ class Agent:
                 elif kind == "final":
                     result = payload
             assert result is not None
+            # The signed blocks are the authoritative text; streamed deltas cover backends without blocks.
+            blocks_text = "\n\n".join(b["thinking"] for b in result.content if b.get("type") == "thinking" and b.get("thinking"))
+            if show and blocks_text and not th.text:  # nothing streamed: show it as one chunk
+                yield from th.add(blocks_text)
+            yield from th.close()
             s.add_usage(result.usage)
             self._record_context(result.usage, system, msgs, tool_specs, model)
             s.messages.append({"role": "assistant", "content": result.content or [{"type": "text", "text": "…"}]})
+            if show:
+                streamed, secs = th.take()
+                record_thinking(s, len(s.messages) - 1, blocks_text or streamed, secs)
 
             uses = [b for b in result.content if b.get("type") == "tool_use"]
             if result.stop_reason == "max_tokens" and not uses:
@@ -771,7 +798,11 @@ class Agent:
 
     # ----------------------------------------------------------------- history
     def transcript(self) -> list[dict]:
-        """Messages reshaped for the UI (text + tool chips + images), hiding raw tool payloads."""
+        """Messages reshaped for the UI (text + tool chips + images), hiding raw tool payloads.
+        With show_thinking on, an assistant message's stored reasoning comes first: {"kind": "thinking", "text", "secs"}."""
+        from .turns import show_thinking
+
+        thinking = self.session.thinking if show_thinking(self) else {}
         out: list[dict] = []
         results: dict[str, dict] = {}
         for m in self.session.messages:
@@ -796,7 +827,10 @@ class Agent:
                 out.append({"role": "user", "text": text, "attachments": n_att})
             else:
                 item = {"role": "assistant", "parts": []}
-                for b in m["content"]:
+                th = thinking.get(str(idx))
+                if th and th.get("text"):
+                    item["parts"].append({"kind": "thinking", "text": th["text"], "secs": th.get("secs") or 0})
+                for b in m["content"]:  # raw thinking / redacted_thinking blocks are never shown: the stored copy is
                     if b["type"] == "text":
                         item["parts"].append({"kind": "text", "text": b["text"]})
                     elif b["type"] == "tool_use":
@@ -825,6 +859,17 @@ class Agent:
                 else:
                     out.append(item)
         return out
+
+
+def _takes_kwarg(fn, name: str) -> bool:
+    """Does this callable accept keyword `name` (by name or **kwargs)? Older/fake backends don't take `thinking`."""
+    import inspect
+
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    return name in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
 
 
 def _payload_text(obj) -> str:
